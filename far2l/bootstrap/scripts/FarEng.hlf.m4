@@ -4192,6 +4192,8 @@ wildcards ('*' and '?') and special expressions:
     #[c,x-z]#     any character enclosed by the brackets.
                 Both separate characters and character intervals
                 are allowed.
+    #${VAR}#      VAR will be resolved from environment;
+                Useful to put some complex mask there
 
     For example, files ftp.exe, fc.exe and f.ext may be selected using mask
 f*.ex?, mask *co* will select both color.ini and edit.com, mask [c-f,t]*.txt
@@ -4226,15 +4228,17 @@ the character '#|#'.
  2. *|*.bak,*.tmp
     All files except for the files with extensions #bak# and #tmp#.
  3. *|
-    This mask has an error - the character | is entered, but the
-    mask itself is not specified.
+    Valid. Includes all files and excludes nothing.
  4. *|*.bak|*.tmp
     Also an error - the character | may not be contained in the mask
     more than once.
  5. |*.bak
     The same as *|*.bak
- 6. *|/^pict\d{1,3}\.gif$/i
+ 6. *|"/^pict\d{1,3}\.gif$/i"
     All files except for pict0.gif — pict999.gif, disregard the character case.
+ 7. *|${IRRELEVANT}
+    All files except those listed in the IRRELEVANT environment variable;
+    if the variable is empty, nothing is excluded.
 
     The comma (or semicolon) is used for separating file masks from each other,
 and the '|' character separates include masks from exclude masks.

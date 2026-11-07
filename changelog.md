@@ -6,6 +6,8 @@ or via `git log --no-merges --pretty=format:"%as: %B"`).
 
 ## Master (current development)
 
+* Find file (**Alt+F7**): **Respect .gitignore** for local searches, enabled by default. Applies project `.gitignore` patterns during traversal and skips matching directory trees without launching Git.
+
 ## 2.9.1 beta (2026-10-07)
 * GUI|WX: Drag files out of far2l panels
 * Quick view panel: Directory summary information improvements; colorer on for file preview

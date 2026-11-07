@@ -1537,6 +1537,12 @@ jelenlegi verziója nem keres olyan mappákban, amelyek
 megfelelő keresést végez. A #Szűrő# gomb lenyomásával a ~szűrők menüt~@FiltersMenu@
 hívhatjuk be.
 
+    A #.gitignore figyelembevétele# opció kihagyja a helyi Git-tárolók
+#.gitignore# szabályaira illeszkedő fájlokat és mappákat, a követett fájlokat is.
+A #.git# is kimarad. Az opció helyi keresésnél alapértelmezés szerint be van
+kapcsolva. A kizárási minták csak a #.gitignore# fájlokból származnak.
+Kizárt mappában is indítható keresés; a szabályok a tartalmára érvényesek.
+
     A #Haladó# gomb meghívja a ~fájlkeresés haladó beállításai~@FindFileAdvanced@
 párbeszédablakot, ahol bővíthető a keresési feltételek rendszere. A "Haladó"
 opció gyors engedélyezését vagy tiltását a #Haladó beállítások# jelölőnégyzettel

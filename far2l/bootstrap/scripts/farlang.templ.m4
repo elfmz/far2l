@@ -29664,6 +29664,17 @@ upd:"Auto-adjust colors contrast"
 upd:"Auto-adjust colors contrast"
 upd:"Auto-adjust colors contrast"
 
+FindRespectGitIgnore
+"Учитывать .gitignore"
+"Respect .gitignore"
+upd:"Respect .gitignore"
+upd:"Respect .gitignore"
+".gitignore figyelembevétele"
+upd:"Respect .gitignore"
+upd:"Respect .gitignore"
+"Враховувати .gitignore"
+upd:"Respect .gitignore"
+
 #Must be the last
 NewFileName
 l:

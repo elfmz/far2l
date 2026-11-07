@@ -187,7 +187,7 @@ bool ScanTree::ScanDir::GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst)
 	return false;
 }
 
-bool ScanTree::GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName)
+bool ScanTree::GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName, const ExcludeEntry &exclude)
 {
 	Flags.Clear(FSCANTREE_SECONDDIRNAME);
 
@@ -208,6 +208,9 @@ bool ScanTree::GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName)
 			Flags.Set(FSCANTREE_SECONDDIRNAME);
 			return true;
 		}
+
+		if (exclude && exclude(ScanDirStack.back().RealPath, *fdata))
+			continue;
 
 		const bool Matched = strFindMask.empty() || CmpName(strFindMask.c_str(), fdata->strFileName, false);
 		if (Matched) {

@@ -39,6 +39,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <functional>
 #include <list>
 #include <WinCompat.h>
 #include "FARString.hpp"
@@ -94,7 +95,9 @@ public:
 	void
 	SetFindPath(const wchar_t *Path, const wchar_t *Mask, const DWORD NewScanFlags = FSCANTREE_FILESFIRST, const wchar_t *ExcludeSubDirMask = nullptr);
 	inline void SetMaxDepth(int depth) { MaxDepth = depth;}
-	bool GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName);
+	// Evaluate exclusions before opening a child directory.
+	using ExcludeEntry = std::function<bool(const FARString &, const FAR_FIND_DATA_EX &)>;
+	bool GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName, const ExcludeEntry &exclude = {});
 
 	void SkipDir();
 

@@ -225,9 +225,9 @@ jobs:
       - name: Validate AppStream metainfo file
         run: appstreamcli validate --strict _build/far2l/DE/io.github.elfmz.far2l.metainfo.xml
 
-  macos14-arm64-clang15:
+  macoslatest-arm64:
     if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository != 'elfmz/far2l') }}
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
 

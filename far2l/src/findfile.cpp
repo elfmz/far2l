@@ -318,7 +318,7 @@ struct Vars
 		FindPositionChanged = false;
 		Finalized = false;
 		PluginMode = false;
-		RespectGitIgnore = false;
+		RespectGitIgnore = Opt.FindOpt.RespectGitIgnore;
 	}
 };
 
@@ -711,6 +711,10 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 					return FileMaskForFindFile.Set(Mask, 0);
 				}
 				case FAD_BUTTON_DRIVE: {
+					if (!v->PluginMode) {
+						v->RespectGitIgnore =
+								SendDlgMessage(hDlg, DM_GETCHECK, FAD_CHECKBOX_GITIGNORE, 0) == BSTATE_CHECKED;
+					}
 					IsRedrawFramesInProcess++;
 					CtrlObject->Cp()->ActivePanel->ChangeDisk();
 					// Ну что ж, раз пошла такая пьянка рефрешить фреймы
@@ -724,6 +728,9 @@ static LONG_PTR WINAPI MainDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR Pa
 					item.Item.Text = strSearchFromRoot;
 					SendDlgMessage(hDlg, DM_LISTUPDATE, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
 					v->PluginMode = CtrlObject->Cp()->ActivePanel->GetMode() == PLUGIN_PANEL;
+					SendDlgMessage(hDlg, DM_ENABLE, FAD_CHECKBOX_GITIGNORE, !v->PluginMode);
+					SendDlgMessage(hDlg, DM_SETCHECK, FAD_CHECKBOX_GITIGNORE,
+							!v->PluginMode && v->RespectGitIgnore ? BSTATE_CHECKED : BSTATE_UNCHECKED);
 					SendDlgMessage(hDlg, DM_ENABLE, FAD_CHECKBOX_DIRS, v->PluginMode ? FALSE : TRUE);
 					item.ItemIndex = FADC_ALLDISKS;
 					SendDlgMessage(hDlg, DM_LISTGETITEM, FAD_COMBOBOX_WHERE, (LONG_PTR)&item);
@@ -2748,7 +2755,7 @@ FindFiles::FindFiles()
 			{DI_CHECKBOX,  5,       Y + 1, 0,       Y + 1, {}, 0,               Msg::FindFileCase},
 			{DI_CHECKBOX,  5,       Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFileWholeWords},
 			{DI_CHECKBOX,  5,       Y + 3, 0,       Y + 3, {}, 0,               Msg::SearchForHex},
-			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {Opt.FindOpt.RespectGitIgnore}, 0,               Msg::FindRespectGitIgnore},
+			{DI_CHECKBOX,  5,       Y + 4, 0,       Y + 4, {v.RespectGitIgnore}, 0,                        Msg::FindRespectGitIgnore},
 			{DI_CHECKBOX,  Mid + 2, Y,     0,       Y,     {UseFilter ? BSTATE_CHECKED : BSTATE_UNCHECKED}, DIF_AUTOMATION,  Msg::FindUseFilter},
 			{DI_CHECKBOX,  Mid + 2, Y + 1, 0,       Y + 1, {}, 0,               Msg::FindArchives},
 			{DI_CHECKBOX,  Mid + 2, Y + 2, 0,       Y + 2, {}, 0,               Msg::FindFolders},
@@ -2785,8 +2792,6 @@ FindFiles::FindFiles()
 		if (v.PluginMode) {
 			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags|= DIF_DISABLE;
 			FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected = BSTATE_UNCHECKED;
-		}
-		if (v.PluginMode) {
 			PluginLocker Lock;
 			OpenPluginInfo Info;
 			CtrlObject->Plugins.GetOpenPluginInfo(ActivePanel->GetPluginHandle(), &Info);
@@ -2849,12 +2854,11 @@ FindFiles::FindFiles()
 			Opt.FindOpt.FindFolders = (FindAskDlg[FAD_CHECKBOX_DIRS].Selected == BSTATE_CHECKED);
 		}
 
-		v.RespectGitIgnore = !(FindAskDlg[FAD_CHECKBOX_GITIGNORE].Flags & DIF_DISABLE)
-				&& FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected == BSTATE_CHECKED;
 		if (!v.PluginMode) {
-			Opt.FindOpt.RespectGitIgnore = v.RespectGitIgnore;
+			v.RespectGitIgnore = FindAskDlg[FAD_CHECKBOX_GITIGNORE].Selected == BSTATE_CHECKED;
 			Opt.FindOpt.FindSymLinks = (FindAskDlg[FAD_CHECKBOX_LINKS].Selected == BSTATE_CHECKED);
 		}
+		Opt.FindOpt.RespectGitIgnore = v.RespectGitIgnore;
 
 		UseFilter = (FindAskDlg[FAD_CHECKBOX_FILTER].Selected == BSTATE_CHECKED);
 		Opt.FindOpt.UseFilter = UseFilter;

@@ -146,10 +146,6 @@ void AddRule(std::vector<Rule> &rules, std::string_view line)
 		if (start == line.size())
 			return;
 		rule.path.emplace_back(line.substr(start));
-		// A single anchored component, including /**, is just a basename
-		// pattern restricted to direct children.
-		if (rule.path.size() == 1 && IsGlobstar(rule.path.front()))
-			rule.path.front() = "*";
 	}
 	rules.push_back(std::move(rule));
 }

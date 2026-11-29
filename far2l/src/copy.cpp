@@ -1770,7 +1770,7 @@ void ShellCopy::Start(const std::shared_ptr<ShellCopy> &self, Panel *SrcPanel,
 				// A trailing slash requests moving/copying into a directory.
 				// Full-path normalization removes it, so preserve that intent.
 				const size_t destinationLength = StrLength(destination);
-				if (destinationLength && IsSlash(destination[destinationLength - 1]))
+				if (IsSlash(destination[destinationLength - 1]))
 					AddEndSlash(fullDestination);
 				OperationDestinations.emplace_back(fullDestination);
 			} else {

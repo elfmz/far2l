@@ -194,6 +194,61 @@ struct ExtraSummaryCollector
 	}
 };
 
+// Leave panel navigation queued for the main loop. A consumed event may have
+// more input behind it, so only start the polling delay when the queue is idle.
+static int CheckDirInfoInput(DWORD Flags, clock_t Now, clock_t &LastInputCheck, const DirInfoProgressTracker *tracker)
+{
+	const bool PanelBreak = (Flags & GETDIRINFO_PANELBREAK) != 0;
+	const bool EnhancedBreak = PanelBreak || (Flags & GETDIRINFO_ENHBREAK) != 0;
+	INPUT_RECORD rec{};
+	do {
+		switch (PeekInputRecord(&rec)) {
+			case KEY_IDLE:
+				if (PanelBreak)
+					break;
+				[[fallthrough]];
+			case 0:
+				LastInputCheck = Now;
+				return 1;
+			case KEY_NONE:
+				if (rec.EventType == MOUSE_EVENT) {
+					const auto &Mouse = rec.Event.MouseEvent;
+					if ((EnhancedBreak && Mouse.dwEventFlags == MOUSE_WHEELED)
+							|| (PanelBreak && Mouse.dwEventFlags == MOUSE_HWHEELED))
+						return -1;
+					if (PanelBreak && Mouse.dwButtonState) {
+						const auto Action = tracker ? tracker->OnDirInfoMousePress(Mouse) : DirInfoMousePress::Interrupt;
+						if (Action == DirInfoMousePress::Interrupt)
+							return -1;
+						if (Action == DirInfoMousePress::AwaitRelease) {
+							LastInputCheck = Now;
+							return 1;
+						}
+					}
+				}
+				if (PanelBreak && rec.EventType == WINDOW_BUFFER_SIZE_EVENT)
+					return -1;
+				[[fallthrough]];
+			case KEY_ALT:
+			case KEY_CTRL:
+			case KEY_SHIFT:
+			case KEY_RALT:
+			case KEY_RCTRL:
+				break;
+			case KEY_ESC:
+			case KEY_BREAK:
+				GetInputRecord(&rec, PanelBreak, false, !PanelBreak);
+				return 0;
+			default:
+				if (EnhancedBreak)
+					return -1;
+		}
+		GetInputRecord(&rec, PanelBreak, false, !PanelBreak);
+		// Drain queued hover events together, yielding to the scan under sustained input.
+	} while (PanelBreak && GetProcessUptimeMSec() - Now < 10);
+	return 1;
+}
+
 int DirInfo::FromFS(const wchar_t *DirName, DWORD Flags, FileFilter *Filter, DirInfoProgressTracker *tracker)
 {
 	operator =(DirInfo{});
@@ -207,7 +262,9 @@ int DirInfo::FromFS(const wchar_t *DirName, DWORD Flags, FileFilter *Filter, Dir
 	ConvertNameToFull(DirName, strFullDirName);
 	std::unique_ptr<SaveScreen> saveScreen;
 	std::unique_ptr<UndoGlobalSaveScrPtr> undoSaveScreen;
-	if (!tracker || tracker->AllowDirInfoUserBreak()) {
+	const bool PanelBreak = (Flags & GETDIRINFO_PANELBREAK) != 0;
+	// F3 draws into its own status line and redraws the panel after the whole selection.
+	if (!PanelBreak && (!tracker || tracker->AllowDirInfoUserBreak())) {
 		saveScreen.reset(new SaveScreen());
 		undoSaveScreen.reset(new UndoGlobalSaveScrPtr(saveScreen.get()));
 	}
@@ -251,50 +308,33 @@ int DirInfo::FromFS(const wchar_t *DirName, DWORD Flags, FileFilter *Filter, Dir
 		}
 	}
 
-	clock_t LastUpdateTime = 0;
-	while (ScTree.GetNextName(&FindData, strFullName)) {
-		clock_t CurTime = GetProcessUptimeMSec();
-		if ( (can_break || tracker) && CurTime - LastUpdateTime > 100) {
-			INPUT_RECORD rec{};
-			if (tracker) {
-				tracker->OnDirInfoProgress(strShowDirName);
-				if (tracker->IsDirInfoCancelled())
-					return 0;
-				LastUpdateTime = CurTime;
-			}
-			if (can_break) switch (PeekInputRecord(&rec)) {
-				case 0:
-				case KEY_IDLE:
-					LastUpdateTime = CurTime;
-					break;
-				case KEY_NONE:
-					if ((Flags & GETDIRINFO_ENHBREAK) != 0 && rec.EventType == MOUSE_EVENT
-							&& rec.Event.MouseEvent.dwEventFlags == MOUSE_WHEELED) {
-						// !!! Its a workaround.
-						// TODO: fix PeekInputRecord - it should return KEY_MSWHEEL_UP/KEY_MSWHEEL_DOWN in such case
-						return -1;
-					}
-				case KEY_ALT:
-				case KEY_CTRL:
-				case KEY_SHIFT:
-				case KEY_RALT:
-				case KEY_RCTRL:
-					GetInputRecord(&rec);
-					break;
-				case KEY_ESC:
-				case KEY_BREAK:
-					GetInputRecord(&rec);
-					return 0;
-				default:
-
-					if (Flags & GETDIRINFO_ENHBREAK) {
-						return -1;
-					}
-
-					GetInputRecord(&rec);
-					break;
-			}
+	clock_t LastProgress = 0, LastInputCheck = 0;
+	const auto CheckProgress = [&]() -> int {
+		const clock_t Now = GetProcessUptimeMSec();
+		if (tracker && Now - LastProgress > 100) {
+			tracker->OnDirInfoProgress(strShowDirName);
+			if (tracker->IsDirInfoCancelled())
+				return 0;
+			LastProgress = Now;
 		}
+		if (can_break && Now - LastInputCheck > 100) {
+			if (tracker && !PanelBreak)
+				LastInputCheck = Now;
+			return CheckDirInfoInput(Flags, Now, LastInputCheck, tracker);
+		}
+		return 1;
+	};
+
+	// Even an empty folder in an F3 selection must allow navigation between scans.
+	if (PanelBreak) {
+		const int Result = CheckProgress();
+		if (Result != 1)
+			return Result;
+	}
+	while (ScTree.GetNextName(&FindData, strFullName)) {
+		const int Result = CheckProgress();
+		if (Result != 1)
+			return Result;
 
 		const bool is_directory = (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 		const bool is_reparse_point = (FindData.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;

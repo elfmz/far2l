@@ -4175,11 +4175,13 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 	{
 		FileList &Panel;
 		const DirInfo &Info;
+		OpenPluginInfo &PluginInfo;
 		const FileListItem *Item = nullptr;
+		bool CompletedSizesChanged = false;
 		clock_t NextDraw = GetProcessUptimeMSec() + 150;
 
-		ProgressTracker(FileList &Panel, const DirInfo &Info)
-			: Panel(Panel), Info(Info)
+		ProgressTracker(FileList &Panel, const DirInfo &Info, OpenPluginInfo &PluginInfo)
+			: Panel(Panel), Info(Info), PluginInfo(PluginInfo)
 		{}
 
 		bool IsCurrentItemAt(COORD Pos) const
@@ -4215,32 +4217,35 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 			return DirInfoMousePress::Ignore;
 		}
 
-		void OnDirInfoProgress(const wchar_t *) override
+		void Draw()
 		{
 			const clock_t Now = GetProcessUptimeMSec();
 			if (Now >= NextDraw) {
-				Panel.ShowDirSizeProgress(*Item, Info);
+				if (CompletedSizesChanged && Panel.IsVisible() && !Panel.Locked() && Panel.Height > 0) {
+					Panel.ShowList(FALSE, 0, PluginInfo);
+					CompletedSizesChanged = false;
+				}
+				if (Item)
+					Panel.ShowDirSizeProgress(*Item, Info);
 				NextDraw = Now + 100;
 			}
 		}
+
+		void OnDirInfoProgress(const wchar_t *) override { Draw(); }
 	};
 
 	DirInfo di;
-	ProgressTracker Tracker(*this, di);
+	ProgressTracker Tracker(*this, di, PluginInfo);
 	DWORD SelDirCount = 0;
 	const auto CountSize = [&](const FileListItem &Item, const wchar_t *Name) {
 		if (PanelMode == PLUGIN_PANEL && !(PluginInfo.Flags & OPIF_REALNAMES))
 			return di.FromPlugin(hPlugin, Item.strName) != 0;
 
-		// An earlier selected folder may have replaced the whole status line.
-		if (Tracker.Item && &Item == ListData[CurFile] && Opt.ShowPanelStatus
-				&& IsVisible() && !Locked() && Height > 0)
-			ShowList(TRUE, (CurFile - CurTopFile) / Height, PluginInfo);
-
 		Tracker.Item = &Item;
 		const int Result = di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,
 				nullptr, &Tracker);
-		DirSizeSortPending = (Result == -1);
+		if (Result == -1)
+			DirSizeSortPending = true;
 		return Result == 1;
 	};
 
@@ -4293,6 +4298,9 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 				LargestFilSize = std::max(di.FileSize, LargestFilSize);
 				LargestFilSizeL = std::max(di.FileSize, LargestFilSizeL);
 				LargestFilPhysSize = std::max(di.PhysicalSize, LargestFilPhysSize);
+				Tracker.Item = nullptr;
+				Tracker.CompletedSizesChanged = true;
+				Tracker.Draw();
 			} else
 				break;
 		}
@@ -4311,6 +4319,9 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 		}
 	}
 
+	// A press can still be queued when the last folder finishes, even after a successful scan.
+	if (WINPORT(WaitConsoleInput)(nullptr, 0))
+		DirSizeSortPending = true;
 	if (!DirSizeSortPending) {
 		UpdateAutoColumnWidth();
 		SortFileList(TRUE);

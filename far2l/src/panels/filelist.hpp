@@ -249,7 +249,7 @@ private:
 	bool ProcessEnter_ChangeDir(const wchar_t *dir, const wchar_t *select_file = nullptr);
 	// ChangeDir возвращает FALSE, eсли не смогла выставить заданный путь
 	BOOL ChangeDir(const wchar_t *NewDir, BOOL IsUpdated = TRUE);
-	void CountDirSize(DWORD PluginFlags);
+	void CountDirSize(OpenPluginInfo &PluginInfo);
 	void Process_PlaceOnCmdLine(FileListItem* item, FarKey Key);
 	/*
 		$ 19.03.2002 DJ

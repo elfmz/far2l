@@ -1405,7 +1405,7 @@ int FileList::ProcessKey(FarKey Key)
 						if (Edit)
 							return ProcessKey(KEY_CTRLA);
 
-						CountDirSize(Info.Flags);
+						CountDirSize(Info);
 						return TRUE;
 					}
 
@@ -4165,7 +4165,7 @@ bool FileList::ApplyCommand()
 	return true;
 }
 
-void FileList::CountDirSize(DWORD PluginFlags)
+void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 {
 	struct ProgressTracker final : DirInfoProgressTracker
 	{
@@ -4225,8 +4225,13 @@ void FileList::CountDirSize(DWORD PluginFlags)
 	ProgressTracker Tracker(*this, di);
 	DWORD SelDirCount = 0;
 	const auto CountSize = [&](const FileListItem &Item, const wchar_t *Name) {
-		if (PanelMode == PLUGIN_PANEL && !(PluginFlags & OPIF_REALNAMES))
+		if (PanelMode == PLUGIN_PANEL && !(PluginInfo.Flags & OPIF_REALNAMES))
 			return di.FromPlugin(hPlugin, Item.strName) != 0;
+
+		// An earlier selected folder may have replaced the whole status line.
+		if (Tracker.Item && &Item == ListData[CurFile] && Opt.ShowPanelStatus
+				&& IsVisible() && !Locked() && Height > 0)
+			ShowList(TRUE, (CurFile - CurTopFile) / Height, PluginInfo);
 
 		Tracker.Item = &Item;
 		return di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,

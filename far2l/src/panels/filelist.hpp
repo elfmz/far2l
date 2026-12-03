@@ -232,6 +232,8 @@ private:
 	void CorrectPosition();
 	void ShowFileList(int Fast);
 	void ShowList(int ShowStatus, int StartColumn, OpenPluginInfo &Info);
+	void ShowDirSizeProgress(const FileListItem &Item, const struct DirInfo &Info);
+	int MouseColumnOffset(int ScreenX) const;
 	void SetShowColor(int Position, int ColorType = HIGHLIGHTCOLORTYPE_FILE);
 	DWORD64 GetShowColor(int Position, int ColorType);
 	void ShowSelectedSize();

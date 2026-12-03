@@ -47,6 +47,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "interf.hpp"
 #include "config.hpp"
 #include "datetime.hpp"
+#include "dirinfo.hpp"
 #include "pathmix.hpp"
 #include "strmix.hpp"
 #include "panelmix.hpp"
@@ -890,6 +891,48 @@ static int MakeCurLeftPos(int ColumnWidth, const wchar_t *Str, int LeftPos, int 
 		MaxLeftPos = LeftPos;
 
 	return out;
+}
+
+void FileList::ShowDirSizeProgress(const FileListItem &Item, const DirInfo &Info)
+{
+	if (!Opt.ShowPanelStatus || !IsVisible() || Locked() || X2 - X1 <= 2)
+		return;
+
+	SetFarColor(COL_PANELTEXT);
+	FARString Size;
+	if (&Item == ListData[CurFile]) {
+		bool Shown = false;
+		int X = X1 + 1;
+		for (int I = 0; I < ViewSettings.StatusColumnCount && X < X2; ++I) {
+			const int Width = ViewSettings.StatusColumnWidth[I];
+			if (Width < 0)
+				continue;
+
+			const DWORD Flags = ViewSettings.StatusColumnType[I];
+			const unsigned Type = Flags & 0xff;
+			const int Available = std::min(Width, X2 - X);
+			if (Available > 1 && (Type == SIZE_COLUMN || Type == PHYSICAL_COLUMN)) {
+				GotoXY(X, Y2 - 1);
+				FileSizeToStr(Size, Type == PHYSICAL_COLUMN ? Info.PhysicalSize : Info.FileSize, Available - 1, Flags);
+				FS << fmt::Cells() << fmt::Size(Available - 1) << Size << L"…";
+				Shown = true;
+			}
+			X += Width + 1;
+		}
+		if (Shown)
+			return;
+	}
+
+	// Use the full status line when it has no size column or describes another item.
+	const int Width = X2 - X1 - 1;
+	FileSizeToStr(Size, Info.FileSize);
+	const int NameWidth = Width - static_cast<int>(Size.GetLength()) - 2;
+	GotoXY(X1 + 1, Y2 - 1);
+	if (NameWidth > 0)
+		FS << fmt::Cells() << fmt::LeftAlign() << fmt::Size(NameWidth) << Item.strName << L" " << Size;
+	else
+		FS << fmt::Cells() << fmt::RightAlign() << fmt::Size(Width - 1) << Size;
+	FS << L"…";
 }
 
 void FileList::ShowList(int ShowStatus, int StartColumn, OpenPluginInfo &Info)

@@ -478,6 +478,15 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 */
 int FileList::UpdateIfChanged(int UpdateMode)
 {
+	if (DirSizeSortPending && UpdateMode == UIC_UPDATE_NORMAL) {
+		// Keep the target in place through mouse release and a possible second click.
+		if (LOWORD(MouseButtonState) || GetProcessUptimeMSec() - StartIdleTime <= WINPORT(GetDoubleClickTime)()
+				|| WINPORT(WaitConsoleInput)(nullptr, 0))
+			return FALSE;
+		SortFileList(TRUE);
+		Redraw();
+		return TRUE;
+	}
 	//_SVS(SysLog(L"CurDir='%ls' Opt.AutoUpdateLimit=%d <= FileCount=%d",CurDir,Opt.AutoUpdateLimit,ListData.Count()));
 	if (!Opt.AutoUpdateLimit || DWORD(ListData.Count()) <= Opt.AutoUpdateLimit) {
 		/*

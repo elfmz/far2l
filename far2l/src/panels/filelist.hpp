@@ -216,6 +216,7 @@ private:
 	int AccessTimeUpdateRequired;
 
 	int UpdateRequired, UpdateRequiredMode, UpdateDisabled;
+	bool DirSizeSortPending = false;
 	int SortGroupsRead;
 	int InternalProcessKey;
 

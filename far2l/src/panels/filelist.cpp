@@ -255,6 +255,10 @@ void FileList::CorrectPosition()
 
 void FileList::SortFileList(int KeepPosition)
 {
+	if (DirSizeSortPending) {
+		DirSizeSortPending = false;
+		UpdateAutoColumnWidth();
+	}
 	if (ListData.Count() > 1) {
 		FARString strCurName;
 
@@ -4234,8 +4238,10 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 			ShowList(TRUE, (CurFile - CurTopFile) / Height, PluginInfo);
 
 		Tracker.Item = &Item;
-		return di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,
-				nullptr, &Tracker) == 1;
+		const int Result = di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,
+				nullptr, &Tracker);
+		DirSizeSortPending = (Result == -1);
+		return Result == 1;
 	};
 
 	/*
@@ -4305,8 +4311,10 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 		}
 	}
 
-	UpdateAutoColumnWidth( );
-	SortFileList(TRUE);
+	if (!DirSizeSortPending) {
+		UpdateAutoColumnWidth();
+		SortFileList(TRUE);
+	}
 	ShowFileList(TRUE);
 	CtrlObject->Cp()->Redraw();
 	CreateChangeNotification(FALSE);	// initially here was TRUE, but size is actually NOT recalculated recursively on deep change, so changing this to FALSE should not break anything, however give MUCH better performance due to inotify is slow on multiple directories

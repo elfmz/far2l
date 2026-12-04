@@ -103,6 +103,9 @@ struct Options
   bool rEnabled;
   bool drawPairs;
   bool drawSyntax;
+  bool spellingEnabled;
+  bool liveSpelling;
+  std::string spellLanguage;
   int viewerColoring;
   bool oldOutline;
   bool TrueModOn;
@@ -192,6 +195,7 @@ class FarEditorSet
 
   /** Shows dialog of file type selection */
   void chooseType();
+  void chooseSpellLanguage(FarEditor& editor, bool forFile);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
@@ -216,6 +220,7 @@ class FarEditorSet
   FileType* getFileTypeByIndex(int idx) const;
   void FillTypeMenu(ChooseTypeMenu* Menu, const FileType* CurFileType) const;
   static uUnicodeString getCurrentFileName();
+  static std::wstring getCurrentFilePath();
 
   // FarList for dialog objects
   FarList* buildHrcList() const;
@@ -237,6 +242,7 @@ class FarEditorSet
 
   void SaveChangedValueParam(HANDLE hDlg);
 
+  SpellChecker spellChecker;
   std::unordered_map<intptr_t, std::unique_ptr<FarEditor>> farEditorInstances;
   std::unordered_map<intptr_t, std::unique_ptr<FarViewer>> farViewerInstances;
   std::unique_ptr<ParserFactory> parserFactory;
@@ -257,6 +263,7 @@ class FarEditorSet
 
   int viewFirst = 0;  // 0 - init;  1 - first run view; 2 - first run editor
   std::string settingsIni;
+  std::string spellHistoryIni;
 };
 
 #endif

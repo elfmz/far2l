@@ -224,6 +224,44 @@ some problems occurs in current syntax.
   #C Configuration#
     Calls FarColorer ~configuration menu~@config@.
 
+    ~Spell checking~@spellcheck@
+
+@spellcheck
+$# Spell checking#
+
+  #E Enable spell checking#
+    Enables editor spell checking. This option is on by default.
+
+  #S Correct word under cursor#
+    Opens a list of spelling suggestions. Choosing one replaces that word.
+
+  #T Check spelling as you type#
+    Underlines misspellings in plain text, Markdown prose, and source comments.
+    This option is on by default. Spelling checks use an installed Enchant 2
+    provider and dictionary.
+
+  #L Dictionaries for this file#
+    Choose dictionaries for the current file. FarColorer remembers the choice
+    when you reopen it. Choose #Use the default dictionaries# to follow the
+    global setting again.
+
+  #D Default spelling dictionaries#
+    US English (#en_US#) and Russian (#ru_RU#) are selected initially. A word
+    is accepted if any selected dictionary recognizes it. #Use the system locale#
+    takes the language from far2l's locale. If the locale does not specify
+    a language, FarColorer uses #en_US#.
+
+    In either list, press #Enter# or click a row to use that choice alone.
+    To use several dictionaries, toggle their checkmarks with #Space#, then
+    press #Enter# or click to save the checked set. #Esc# cancels changes.
+    Unavailable dictionaries are marked. Reopen the list after installing one
+    to retry loading it.
+
+    The FarColorer editor menu reports an unavailable library or dictionary
+    when spelling is enabled. If the Enchant 2 library is installed outside
+    the loader's search path, set #FAR2L_ENCHANT_LIBRARY# to its absolute path
+    in far2l's environment.
+
 @hrd
 $^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#
 $# Color style selection#

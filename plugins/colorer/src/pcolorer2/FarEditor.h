@@ -5,6 +5,7 @@
 #include <colorer/editor/Outliner.h>
 #include <colorer/handlers/StyledRegion.h>
 #include "pcolorer.h"
+#include "SpellChecker.h"
 #include <chrono>
 
 struct color
@@ -65,7 +66,9 @@ class FarEditor : public LineSource
  public:
   /** Creates FAR editor instance.
    */
-  FarEditor(PluginStartupInfo* inf, ParserFactory* pf);
+  FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
+            const bool& spellingEnabled, const bool& liveSpelling,
+            const std::string& defaultSpellLanguage);
   /** Drops this editor */
   ~FarEditor() override = default;
 
@@ -124,6 +127,12 @@ class FarEditor : public LineSource
    * Locates a function under cursor and tries to jump to it using outliner information
    */
   void locateFunction();
+  bool prepareSpelling() const;
+  void showSpellMessage(int message, const wchar_t* detail = nullptr) const;
+  SpellChecker::Status spellingStatus(bool retry = false) const;
+  const std::string& getSpellLanguageOverride() const { return spellLanguageOverride; }
+  void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
+  void correctSpelling();
 
   /** Invalidates current syntax highlighting
    */
@@ -143,6 +152,12 @@ class FarEditor : public LineSource
 
   ParserFactory* parserFactory;
   std::unique_ptr<BaseEditor> baseEditor;
+  SpellChecker& spellChecker;
+  const bool& spellingEnabled;
+  const bool& liveSpelling;
+  const std::string& defaultSpellLanguage;
+  std::string spellLanguageOverride;
+  const Region* commentRegion = nullptr;
 
   int maxLineLength = 0;
   bool fullBackground = true;
@@ -187,7 +202,9 @@ class FarEditor : public LineSource
   bool foreDefault(const color& col) const;
   bool backDefault(const color& col) const;
   void showOutliner(Outliner* outliner);
-  void addFARColor(int lno, int s, int e, const color& col, bool add_style = true) const;
+  void addFARColor(int lno, int s, int e, const color& col, bool add_style = true,
+                   bool spellUnderline = false) const;
+  std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions, int cursor);
   const wchar_t* GetMsg(int msg) const;
 };
 #endif

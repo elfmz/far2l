@@ -12,6 +12,7 @@
 #include <utils.h>
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <set>
 #include "FarHrcSettings.h"
 #include "tools.h"
@@ -83,6 +84,12 @@ bool saveSpellLanguage(const std::string& historyPath, const std::string& key, c
     return false;
   }
   KeyFileHelper history(historyPath);
+  if (!history.IsLoaded()) {
+    struct stat entry {};
+    if (lstat(historyPath.c_str(), &entry) == 0 || errno != ENOENT) {
+      return false;
+    }
+  }
   if (language.empty()) {
     history.RemoveKey(cSpellFilesSection, key);
   }

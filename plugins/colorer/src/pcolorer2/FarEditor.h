@@ -67,7 +67,8 @@ class FarEditor : public LineSource
   /** Creates FAR editor instance.
    */
   FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
-            const bool& spellingEnabled, const bool& liveSpelling);
+            const bool& spellingEnabled, const bool& liveSpelling,
+            const std::string& defaultSpellLanguage);
   /** Drops this editor */
   ~FarEditor() override = default;
 
@@ -127,6 +128,10 @@ class FarEditor : public LineSource
    */
   void locateFunction();
   bool prepareSpelling() const;
+  void showSpellMessage(int message, const wchar_t* detail = nullptr) const;
+  SpellChecker::Status spellingStatus(bool retry = false) const;
+  const std::string& getSpellLanguageOverride() const { return spellLanguageOverride; }
+  void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
   void correctSpelling();
 
   /** Invalidates current syntax highlighting
@@ -150,6 +155,8 @@ class FarEditor : public LineSource
   SpellChecker& spellChecker;
   const bool& spellingEnabled;
   const bool& liveSpelling;
+  const std::string& defaultSpellLanguage;
+  std::string spellLanguageOverride;
   const Region* commentRegion = nullptr;
 
   int maxLineLength = 0;
@@ -198,7 +205,6 @@ class FarEditor : public LineSource
   void addFARColor(int lno, int s, int e, const color& col, bool add_style = true,
                    bool spellUnderline = false) const;
   std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions, int cursor);
-  void showSpellMessage(int message, const wchar_t* detail = nullptr) const;
   const wchar_t* GetMsg(int msg) const;
 };
 #endif

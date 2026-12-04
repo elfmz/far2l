@@ -37,23 +37,38 @@ std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const Lin
   const auto* type = getFileType();
   const bool plain = !type || type->getName() == textType || type->getName() == defaultType;
   const bool markdown = type && type->getName() == markdownType;
-  const int length = static_cast<int>(line.size());
+  const int lineLength = static_cast<int>(line.size());
+  const int length = maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
   std::vector<unsigned char> prose;
   if (!plain) {
-    prose.resize(line.size(), markdown);
+    if (markdown) {
+      prose.resize(length, true);
+    }
     for (auto span = regions; span; span = span->next) {
       if (span->special) {
         continue;
       }
       const int start = std::clamp(span->start, 0, length);
       const int end = span->end == -1 ? length : std::clamp(span->end, start, length);
+      if (start == end) {
+        continue;
+      }
       const bool check = markdown ? markdownProse(*span) :
           span->region && commentRegion && span->region->hasParent(commentRegion);
+      if (prose.empty()) {
+        if (!check) {
+          continue;
+        }
+        prose.resize(length);
+      }
       std::fill(prose.begin() + start, prose.begin() + end, check);
+    }
+    if (prose.empty()) {
+      return {};
     }
   }
 
-  auto words = spellWords(line);
+  auto words = spellWords(line, length);
   words.erase(std::remove_if(words.begin(), words.end(), [&](const SpellWord& word) {
     if (word.start <= cursor && cursor <= word.end) {
       return true;
@@ -73,9 +88,15 @@ void FarEditor::showSpellMessage(int message, const wchar_t* detail) const
   info->Message(info->ModuleNumber, FMSG_MB_OK, L"spellcheck", items, detail ? 3 : 2, 0);
 }
 
+SpellChecker::Status FarEditor::spellingStatus(bool retry) const
+{
+  const auto& language = spellLanguageOverride.empty() ? defaultSpellLanguage : spellLanguageOverride;
+  return spellChecker.prepare(language, retry);
+}
+
 bool FarEditor::prepareSpelling() const
 {
-  switch (spellChecker.prepare(true)) {
+  switch (spellingStatus(true)) {
     case SpellChecker::Status::Ready:
       return true;
     case SpellChecker::Status::LibraryUnavailable:

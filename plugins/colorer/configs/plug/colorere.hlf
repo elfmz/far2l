@@ -240,13 +240,20 @@ $# Spell checking#
     This option is on by default. Spelling checks use an installed Enchant 2
     provider and dictionary.
 
-  #L Spelling language#
-    The default, #auto#, uses the locale far2l is running with. If the locale
-    has no language, Colorer uses #en_US#. Enter a language tag to choose
-    a dictionary explicitly.
+  #L Dictionaries for this file#
+    Choose dictionaries for the current file. FarColorer remembers the choice
+    when you reopen it. Choose #Use the default dictionaries# to follow the
+    global setting again.
 
-    Use #enchant-lsmod-2 -list-dicts# to list dictionaries if the Enchant
-    command-line tools are installed.
+  #D Default spelling dictionaries#
+    US English (#en_US#) and Russian (#ru_RU#) are selected initially. A word
+    is accepted if any selected dictionary recognizes it. #Use the system locale#
+    takes the language from far2l's locale. If the locale does not specify
+    a language, FarColorer uses #en_US#.
+
+    In either list, #Space# toggles the highlighted choice, #Enter# saves,
+    and #Esc# cancels. Unavailable dictionaries are marked. After installing
+    a missing dictionary, reopen the list and press #Enter# to retry.
 
     The FarColorer editor menu reports an unavailable library or dictionary
     when spelling is enabled. If the Enchant 2 library is installed outside

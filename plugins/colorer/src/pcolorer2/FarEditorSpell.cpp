@@ -90,6 +90,10 @@ bool FarEditor::prepareSpelling() const
 
 void FarEditor::correctSpelling()
 {
+  if (!prepareSpelling()) {
+    return;
+  }
+
   const auto editor = getEditorInfo();
   if (editor.CurState & ECSTATE_LOCKED) {
     showSpellMessage(mSpellLocked);
@@ -111,10 +115,6 @@ void FarEditor::correctSpelling()
     showSpellMessage(mSpellNoWord);
     return;
   }
-  if (!prepareSpelling()) {
-    return;
-  }
-
   const auto token = line.substr(word->start, word->end - word->start);
   const int result = spellChecker.check(token);
   if (result <= 0) {

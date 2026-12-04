@@ -2,6 +2,7 @@
 #include <WideMB.h>
 #include <colorer/Common.h>
 #include <clocale>
+#include <cstdlib>
 #include <cwctype>
 #include <dlfcn.h>
 #include <sys/types.h>
@@ -124,10 +125,18 @@ struct SpellChecker::Enchant
 #else
     const char* names[] = {"libenchant-2.so.2"};
 #endif
-    for (const char* name : names) {
-      library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
-      if (library) {
-        break;
+    const char* configuredPath = std::getenv("FAR2L_ENCHANT_LIBRARY");
+    if (configuredPath && *configuredPath) {
+      if (*configuredPath == '/') {
+        library = dlopen(configuredPath, RTLD_NOW | RTLD_LOCAL);
+      }
+    }
+    else {
+      for (const char* name : names) {
+        library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+        if (library) {
+          break;
+        }
       }
     }
     return library &&

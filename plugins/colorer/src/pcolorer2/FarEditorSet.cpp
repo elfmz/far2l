@@ -155,8 +155,21 @@ void FarEditorSet::openMenu(bool fullMenu)
     if (!editor) {
       throw Exception("Can't find current editor in array.");
     }
+    const wchar_t* spellStatus = nullptr;
+    if (Opt.spellingEnabled) {
+      switch (spellChecker.prepare()) {
+        case SpellChecker::Status::Ready:
+          break;
+        case SpellChecker::Status::LibraryUnavailable:
+          spellStatus = GetMsg(mSpellLibraryStatus);
+          break;
+        case SpellChecker::Status::DictionaryUnavailable:
+          spellStatus = GetMsg(mSpellDictionaryStatus);
+          break;
+      }
+    }
     int res = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE | FMENU_USEEXT,
-                        GetMsg(mName), nullptr, L"menu", nullptr, nullptr,
+                        GetMsg(mName), spellStatus, L"menu", nullptr, nullptr,
                         reinterpret_cast<const FarMenuItem*>(editorMenu), iMenuItems.size());
     switch (res < 0 ? -1 : iMenuItems[res]) {
       case mListTypes:

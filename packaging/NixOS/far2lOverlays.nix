@@ -141,12 +141,17 @@ in
               libusb1
               bash
             ];
+            # Colorer loads Enchant with dlopen, so pass its runtime library explicitly.
+            spellingArgs = lib.optionalString prev.stdenv.hostPlatform.isLinux ''
+              --set-default FAR2L_ENCHANT_LIBRARY "${lib.getLib prev.enchant}/lib/libenchant-2.so.2"
+            '';
           in
           ''
             # Wrap tools paths to program bin
             wrapProgram $out/bin/far2l \
               --prefix PATH : ${lib.makeBinPath farTools} \
-              --suffix PATH : ${lib.makeBinPath [ prev.xdg-utils ]}
+              --suffix PATH : ${lib.makeBinPath [ prev.xdg-utils ]} \
+              ${spellingArgs}
             # Link 7z plugin
             echo "Linking 7z libraries..."
             mkdir -p $out/lib/far2l/Plugins/arclite/plug/

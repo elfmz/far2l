@@ -86,7 +86,9 @@ enum {
   mSpellCheckFailed,
   mSpellLocked,
   mSpellEditFailed,
-  mSpellEnable
+  mSpellEnable,
+  mSpellLibraryStatus,
+  mSpellDictionaryStatus
 };
 
 uUnicodeString GetConfigPath(const UnicodeString& sub);

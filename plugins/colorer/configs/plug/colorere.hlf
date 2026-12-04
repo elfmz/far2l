@@ -248,6 +248,11 @@ $# Spell checking#
     Use #enchant-lsmod-2 -list-dicts# to list dictionaries if the Enchant
     command-line tools are installed.
 
+    The FarColorer editor menu reports an unavailable library or dictionary
+    when spelling is enabled. If the Enchant 2 library is installed outside
+    the loader's search path, set #FAR2L_ENCHANT_LIBRARY# to its absolute path
+    in far2l's environment.
+
 @hrd
 $^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#
 $# Color style selection#

@@ -200,11 +200,8 @@ SpellChecker::Status SpellChecker::prepare(std::string_view newLanguage, bool re
   language = newLanguage;
   attempted = true;
   unavailable.clear();
-  if (retry) {
-    // A new broker can discover dictionaries installed since the previous attempt.
-    enchant.reset();
-  }
   if (enchant) {
+    // Keep provider modules loaded across language changes and dictionary retries.
     enchant->clearDictionaries();
   }
   else {

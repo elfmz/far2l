@@ -1,4 +1,5 @@
 #include "FarEditor.h"
+#include <algorithm>
 #include <vector>
 
 const UnicodeString DShowCross("show-cross");

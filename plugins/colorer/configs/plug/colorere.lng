@@ -70,7 +70,7 @@
 "&T Check spelling as you type"
 "&L Dictionaries for this file..."
 "Spell checking"
-"Space toggles, Enter saves, Esc cancels"
+"Enter or click selects one, Space marks several"
 "Enchant 2 could not be loaded. Install the runtime or set FAR2L_ENCHANT_LIBRARY to its absolute library path."
 "No Enchant dictionary for this language. Install a dictionary or choose another language."
 "No word at the cursor."
@@ -90,3 +90,4 @@
 "Some selected dictionaries are unavailable"
 "(unavailable)"
 "Could not save the dictionary selection for this file."
+"Space toggles, Enter or click saves, Esc cancels"

@@ -335,6 +335,7 @@ void FarEditorSet::chooseSpellLanguage(FarEditor& editor, bool forFile)
     items[firstDictionary + i].Text = labels[i].c_str();
   }
 
+  bool usedSpace = false;
   while (true) {
     items[locale].Flags = useLocale ? MIF_CHECKED : 0;
     items[inherit].Flags = forFile ? (!useLocale && selectedTags.empty() ? MIF_CHECKED : 0) : MIF_HIDDEN;
@@ -343,18 +344,27 @@ void FarEditorSet::chooseSpellLanguage(FarEditor& editor, bool forFile)
     }
     items[cursor].Flags |= MIF_SELECTED;
     int breakCode = -1;
+    const int prompt = usedSpace ? mSpellMarkedPrompt : mSpellLanguagePrompt;
     const int choice = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE | FMENU_USEEXT,
                                  GetMsg(forFile ? mSpellFileTitle : mSpellDefaultTitle),
                                  GetMsg(status == SpellChecker::Status::LibraryUnavailable ?
-                                        mSpellLibraryStatus : mSpellLanguagePrompt),
+                                        mSpellLibraryStatus : prompt),
                                  L"spellcheck", breakKeys, &breakCode,
                                  reinterpret_cast<const FarMenuItem*>(items.data()), items.size());
     if (choice < 0) {
       return;
     }
     if (breakCode == -1) {
+      if (!usedSpace) {
+        useLocale = choice == locale;
+        selectedTags.clear();
+        if (choice >= firstDictionary) {
+          selectedTags.insert(tags[choice - firstDictionary]);
+        }
+      }
       break;
     }
+    usedSpace = true;
     cursor = choice;
     if (choice == locale || choice == inherit) {
       useLocale = choice == locale;

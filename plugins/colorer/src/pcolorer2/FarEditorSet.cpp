@@ -1,6 +1,7 @@
 #include "FarEditorSet.h"
 #include "FarViewer.h"
 #include <KeyFileHelper.h>
+#include <WideMB.h>
 #include <farcolor.h>
 #include <farkeys.h>
 #include <sys/stat.h>
@@ -18,6 +19,9 @@ const char cRegCatalog[] = "Catalog";
 const char cRegCrossDraw[] = "CrossDraw";
 const char cRegPairsDraw[] = "PairsDraw";
 const char cRegSyntaxDraw[] = "SyntaxDraw";
+const char cRegSpellingEnabled[] = "SpellingEnabled";
+const char cRegLiveSpelling[] = "LiveSpelling";
+const char cRegSpellLanguage[] = "SpellLanguage";
 const char cRegViewerColoring[] = "ViewerColoring";
 const char cRegOldOutLine[] = "OldOutlineView";
 const char cRegTrueMod[] = "TrueMod";
@@ -34,6 +38,7 @@ const wchar_t cCatalogDefault[] = L"";
 const int cCrossDrawDefault = 2;
 const bool cPairsDrawDefault = true;
 const bool cSyntaxDrawDefault = true;
+const wchar_t cSpellLanguageDefault[] = L"auto";
 const int cViewerColoringDefault = VIEWER_COLORING_QUICK_VIEW;
 const bool cOldOutLineDefault = true;
 const bool cTrueMod = true;
@@ -66,12 +71,13 @@ FarEditorSet::~FarEditorSet()
 
 void FarEditorSet::openMenu(bool fullMenu)
 {
-  std::array<int, 12> iMenuItems {
+  const std::array<int, 17> iMenuItems {
       mListTypes,    mMatchPair,      mSelectBlock, mSelectPair,      mListFunctions, mFindErrors,
-      mSelectRegion, mLocateFunction, -1,           mUpdateHighlight, mReloadBase,    mConfigure};
-  FarMenuItem menuElements[iMenuItems.size()] {};
+      mSelectRegion, mLocateFunction, -1,           mUpdateHighlight, mReloadBase,    mConfigure,
+      -1,            mSpellEnable,    mSpellCorrect, mSpellLive,      mSpellLanguage};
 
   try {
+    FarMenuItem menuElements[6] {};
     if (!Opt.rEnabled) {
       menuElements[0].Text = GetMsg(mConfigure);
       menuElements[0].Selected = 1;
@@ -125,56 +131,87 @@ void FarEditorSet::openMenu(bool fullMenu)
       return;
     }
 
-    for (int i = iMenuItems.size() - 1; i >= 0; i--) {
-      if (iMenuItems[i] == -1) {
-        menuElements[i].Separator = 1;
+    FarMenuItemEx editorMenu[iMenuItems.size()] {};
+    for (size_t i = 0; i < iMenuItems.size(); ++i) {
+      const int action = iMenuItems[i];
+      if (action == -1) {
+        editorMenu[i].Flags = MIF_SEPARATOR;
       }
       else {
-        menuElements[i].Text = GetMsg(iMenuItems[i]);
+        editorMenu[i].Text = GetMsg(action);
+        if ((action == mSpellEnable && Opt.spellingEnabled) ||
+            (action == mSpellLive && Opt.liveSpelling)) {
+          editorMenu[i].Flags |= MIF_CHECKED;
+        }
+        if (!Opt.spellingEnabled && (action == mSpellCorrect || action == mSpellLive)) {
+          editorMenu[i].Flags |= MIF_DISABLE;
+        }
       }
     }
 
-    menuElements[0].Selected = 1;
+    editorMenu[0].Flags |= MIF_SELECTED;
 
     FarEditor* editor = getCurrentEditor();
     if (!editor) {
       throw Exception("Can't find current editor in array.");
     }
-    int res = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE, GetMsg(mName), nullptr,
-                        L"menu", nullptr, nullptr, menuElements, iMenuItems.size());
-    switch (res) {
-      case 0:
+    int res = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE | FMENU_USEEXT,
+                        GetMsg(mName), nullptr, L"menu", nullptr, nullptr,
+                        reinterpret_cast<const FarMenuItem*>(editorMenu), iMenuItems.size());
+    switch (res < 0 ? -1 : iMenuItems[res]) {
+      case mListTypes:
         chooseType();
         break;
-      case 1:
+      case mMatchPair:
         editor->matchPair();
         break;
-      case 2:
+      case mSelectBlock:
         editor->selectBlock();
         break;
-      case 3:
+      case mSelectPair:
         editor->selectPair();
         break;
-      case 4:
+      case mListFunctions:
         editor->listFunctions();
         break;
-      case 5:
+      case mFindErrors:
         editor->listErrors();
         break;
-      case 6:
+      case mSelectRegion:
         editor->selectRegion();
         break;
-      case 7:
+      case mLocateFunction:
         editor->locateFunction();
         break;
-      case 9:
+      case mUpdateHighlight:
         editor->updateHighlighting();
         break;
-      case 10:
+      case mReloadBase:
         ReloadBase();
         break;
-      case 11:
+      case mConfigure:
         configure(true);
+        break;
+      case mSpellEnable:
+        Opt.spellingEnabled = !Opt.spellingEnabled;
+        SaveSettings();
+        if (Opt.spellingEnabled) {
+          editor->prepareSpelling();
+        }
+        Info.EditorControl(ECTL_REDRAW, nullptr);
+        break;
+      case mSpellCorrect:
+        editor->correctSpelling();
+        break;
+      case mSpellLive:
+        if (Opt.liveSpelling || editor->prepareSpelling()) {
+          Opt.liveSpelling = !Opt.liveSpelling;
+          SaveSettings();
+          Info.EditorControl(ECTL_REDRAW, nullptr);
+        }
+        break;
+      case mSpellLanguage:
+        chooseSpellLanguage(*editor);
         break;
     }
   } catch (Exception& e) {
@@ -184,6 +221,26 @@ void FarEditorSet::openMenu(bool fullMenu)
     showExceptionMessage(&msg);
     disableColorer();
   }
+}
+
+void FarEditorSet::chooseSpellLanguage(FarEditor& editor)
+{
+  wchar_t language[64] {};
+  const bool accepted = Info.InputBox(GetMsg(mSpellTitle), GetMsg(mSpellLanguagePrompt), nullptr,
+                                     Opt.spellLanguage.c_str(), language, std::size(language) - 1,
+                                     L"spellcheck", FIB_BUTTONS);
+  if (!accepted || !*language || Opt.spellLanguage == language) {
+    return;
+  }
+
+  spellChecker.setLanguage(Wide2MB(language));
+  if (Opt.spellingEnabled && !editor.prepareSpelling()) {
+    spellChecker.setLanguage(StrWide2MB(Opt.spellLanguage));
+    return;
+  }
+  Opt.spellLanguage = language;
+  SaveSettings();
+  Info.EditorControl(ECTL_REDRAW, nullptr);
 }
 
 int FarEditorSet::getCountFileTypeAndGroup() const
@@ -1016,7 +1073,8 @@ FarEditor* FarEditorSet::addCurrentEditor()
   EditorInfo ei {};
   Info.EditorControl(ECTL_GETINFO, &ei);
 
-  auto* editor = new FarEditor(&Info, parserFactory.get());
+  auto* editor = new FarEditor(&Info, parserFactory.get(), spellChecker, Opt.spellingEnabled,
+                               Opt.liveSpelling);
   farEditorInstances.emplace(ei.EditorID, editor);
   const auto s = getCurrentFileName();
   editor->chooseFileType(s.get());
@@ -1153,6 +1211,13 @@ void FarEditorSet::ReadSettings()
   Opt.drawCross = kfh.GetInt(cRegCrossDraw, cCrossDrawDefault);
   Opt.drawPairs = !!kfh.GetInt(cRegPairsDraw, cPairsDrawDefault);
   Opt.drawSyntax = !!kfh.GetInt(cRegSyntaxDraw, cSyntaxDrawDefault);
+  Opt.spellingEnabled = kfh.GetInt(cRegSpellingEnabled, 1) != 0;
+  Opt.liveSpelling = kfh.GetInt(cRegLiveSpelling, 1) != 0;
+  Opt.spellLanguage = kfh.GetString(cRegSpellLanguage, cSpellLanguageDefault);
+  if (Opt.spellLanguage.empty()) {
+    Opt.spellLanguage = cSpellLanguageDefault;
+  }
+  spellChecker.setLanguage(StrWide2MB(Opt.spellLanguage));
   Opt.viewerColoring = std::clamp(kfh.GetInt(cRegViewerColoring, cViewerColoringDefault),
                                   static_cast<int>(VIEWER_COLORING_DISABLED),
                                   static_cast<int>(VIEWER_COLORING_ALL));
@@ -1171,6 +1236,9 @@ void FarEditorSet::SetDefaultSettings() const
   kfh.SetInt(cSectionName, cRegCrossDraw, cCrossDrawDefault);
   kfh.SetInt(cSectionName, cRegPairsDraw, cPairsDrawDefault);
   kfh.SetInt(cSectionName, cRegSyntaxDraw, cSyntaxDrawDefault);
+  kfh.SetInt(cSectionName, cRegSpellingEnabled, 1);
+  kfh.SetInt(cSectionName, cRegLiveSpelling, 1);
+  kfh.SetString(cSectionName, cRegSpellLanguage, cSpellLanguageDefault);
   kfh.SetInt(cSectionName, cRegViewerColoring, cViewerColoringDefault);
   kfh.SetInt(cSectionName, cRegOldOutLine, cOldOutLineDefault);
   kfh.SetInt(cSectionName, cRegTrueMod, cTrueMod);
@@ -1189,6 +1257,9 @@ void FarEditorSet::SaveSettings() const
   kfh.SetInt(cSectionName, cRegCrossDraw, Opt.drawCross);
   kfh.SetInt(cSectionName, cRegPairsDraw, Opt.drawPairs);
   kfh.SetInt(cSectionName, cRegSyntaxDraw, Opt.drawSyntax);
+  kfh.SetInt(cSectionName, cRegSpellingEnabled, Opt.spellingEnabled);
+  kfh.SetInt(cSectionName, cRegLiveSpelling, Opt.liveSpelling);
+  kfh.SetString(cSectionName, cRegSpellLanguage, Opt.spellLanguage.c_str());
   kfh.SetInt(cSectionName, cRegViewerColoring, Opt.viewerColoring);
   kfh.SetInt(cSectionName, cRegOldOutLine, Opt.oldOutline);
   kfh.SetInt(cSectionName, cRegTrueMod, Opt.TrueModOn);

@@ -103,6 +103,9 @@ struct Options
   bool rEnabled;
   bool drawPairs;
   bool drawSyntax;
+  bool spellingEnabled;
+  bool liveSpelling;
+  std::wstring spellLanguage;
   int viewerColoring;
   bool oldOutline;
   bool TrueModOn;
@@ -192,6 +195,7 @@ class FarEditorSet
 
   /** Shows dialog of file type selection */
   void chooseType();
+  void chooseSpellLanguage(FarEditor& editor);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
@@ -237,6 +241,7 @@ class FarEditorSet
 
   void SaveChangedValueParam(HANDLE hDlg);
 
+  SpellChecker spellChecker;
   std::unordered_map<intptr_t, std::unique_ptr<FarEditor>> farEditorInstances;
   std::unordered_map<intptr_t, std::unique_ptr<FarViewer>> farViewerInstances;
   std::unique_ptr<ParserFactory> parserFactory;

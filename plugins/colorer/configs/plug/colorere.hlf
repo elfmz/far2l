@@ -224,6 +224,30 @@ some problems occurs in current syntax.
   #C Configuration#
     Calls FarColorer ~configuration menu~@config@.
 
+    ~Spell checking~@spellcheck@
+
+@spellcheck
+$# Spell checking#
+
+  #E Enable spell checking#
+    Enables editor spell checking. This option is on by default.
+
+  #S Correct word under cursor#
+    Opens a list of spelling suggestions. Choosing one replaces that word.
+
+  #T Check spelling as you type#
+    Underlines misspellings in plain text, Markdown prose, and source comments.
+    This option is on by default. Spelling checks use an installed Enchant 2
+    provider and dictionary.
+
+  #L Spelling language#
+    The default, #auto#, uses the locale far2l is running with. If the locale
+    has no language, Colorer uses #en_US#. Enter a language tag to choose
+    a dictionary explicitly.
+
+    Use #enchant-lsmod-2 -list-dicts# to list dictionaries if the Enchant
+    command-line tools are installed.
+
 @hrd
 $^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#
 $# Color style selection#

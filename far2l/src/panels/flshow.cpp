@@ -893,30 +893,54 @@ static int MakeCurLeftPos(int ColumnWidth, const wchar_t *Str, int LeftPos, int 
 	return out;
 }
 
-void FileList::ShowDirSizeProgress(const FileListItem &Item, const DirInfo &Info)
+void FileList::ShowDirSizeProgress(int ItemIndex, const DirInfo &Info)
 {
-	if (!Opt.ShowPanelStatus || !IsVisible() || Locked() || X2 - X1 <= 2)
+	if (!IsVisible() || Locked() || X2 - X1 <= 2)
 		return;
 
-	SetFarColor(COL_PANELTEXT);
 	FARString Size;
-	if (&Item == ListData[CurFile]) {
+	const auto DrawSize = [&](int X, int Y, int Width, unsigned Flags) {
+		const unsigned Type = Flags & 0xff;
+		const int Available = std::min(Width, X2 - X);
+		if (Available <= 0 || (Type != SIZE_COLUMN && Type != PHYSICAL_COLUMN))
+			return false;
+		GotoXY(X, Y);
+		if (Available > 1) {
+			FileSizeToStr(Size, Type == PHYSICAL_COLUMN ? Info.PhysicalSize : Info.FileSize, Available - 1, Flags);
+			FS << fmt::Cells() << fmt::Size(Available - 1) << Size;
+		}
+		FS << L"…";
+		return true;
+	};
+
+	const int Offset = ItemIndex - CurTopFile;
+	if (Height > 0 && Offset >= 0 && Offset / Height < Columns) {
+		const int Y = Y1 + 1 + Opt.ShowColumnTitles + Offset % Height;
+		SetShowColor(ItemIndex);
+		int X = X1 + 1, VisibleColumn = 0;
+		for (int I = 0; I < ViewSettings.ColumnCount && X < X2; ++I) {
+			const int Width = ViewSettings.ColumnWidth[I];
+			if (Width < 0)
+				continue;
+			if (VisibleColumn / ColumnsInGlobal == Offset / Height)
+				DrawSize(X, Y, Width, ViewSettings.ColumnType[I]);
+			X += Width + 1;
+			++VisibleColumn;
+		}
+	}
+
+	if (!Opt.ShowPanelStatus)
+		return;
+	SetFarColor(COL_PANELTEXT);
+	if (ItemIndex == CurFile) {
 		bool Shown = false;
 		int X = X1 + 1;
 		for (int I = 0; I < ViewSettings.StatusColumnCount && X < X2; ++I) {
 			const int Width = ViewSettings.StatusColumnWidth[I];
 			if (Width < 0)
 				continue;
-
-			const DWORD Flags = ViewSettings.StatusColumnType[I];
-			const unsigned Type = Flags & 0xff;
-			const int Available = std::min(Width, X2 - X);
-			if (Available > 1 && (Type == SIZE_COLUMN || Type == PHYSICAL_COLUMN)) {
-				GotoXY(X, Y2 - 1);
-				FileSizeToStr(Size, Type == PHYSICAL_COLUMN ? Info.PhysicalSize : Info.FileSize, Available - 1, Flags);
-				FS << fmt::Cells() << fmt::Size(Available - 1) << Size << L"…";
+			if (std::min(Width, X2 - X) > 1 && DrawSize(X, Y2 - 1, Width, ViewSettings.StatusColumnType[I]))
 				Shown = true;
-			}
 			X += Width + 1;
 		}
 		if (Shown)
@@ -929,7 +953,7 @@ void FileList::ShowDirSizeProgress(const FileListItem &Item, const DirInfo &Info
 	const int NameWidth = Width - static_cast<int>(Size.GetLength()) - 2;
 	GotoXY(X1 + 1, Y2 - 1);
 	if (NameWidth > 0)
-		FS << fmt::Cells() << fmt::LeftAlign() << fmt::Size(NameWidth) << Item.strName << L" " << Size;
+		FS << fmt::Cells() << fmt::LeftAlign() << fmt::Size(NameWidth) << ListData[ItemIndex]->strName << L" " << Size;
 	else
 		FS << fmt::Cells() << fmt::RightAlign() << fmt::Size(Width - 1) << Size;
 	FS << L"…";

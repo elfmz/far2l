@@ -51,6 +51,8 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "message.hpp"
 #include "constitle.hpp"
 #include "keyboard.hpp"
+#include "console.hpp"
+#include "scrbuf.hpp"
 #include "pathmix.hpp"
 #include "strmix.hpp"
 #include "wakeful.hpp"
@@ -226,8 +228,15 @@ static int CheckDirInfoInput(DWORD Flags, clock_t Now, clock_t &LastInputCheck, 
 						}
 					}
 				}
-				if (PanelBreak && rec.EventType == WINDOW_BUFFER_SIZE_EVENT)
-					return -1;
+				if (PanelBreak && rec.EventType == WINDOW_BUFFER_SIZE_EVENT) {
+					// Closing sudo's prompt requests a repaint even when the panel geometry is unchanged.
+					const auto &Resize = rec.Event.WindowBufferSizeEvent;
+					if (!Resize.bDamaged || Resize.dwSize.X != ScrX + 1 || Resize.dwSize.Y != ScrY + 1)
+						return -1;
+					Console.ReadInput(rec);
+					ScrBuf.ResetShadow();
+					continue;
+				}
 				[[fallthrough]];
 			case KEY_ALT:
 			case KEY_CTRL:

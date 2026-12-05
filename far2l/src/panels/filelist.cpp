@@ -4176,7 +4176,7 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 		FileList &Panel;
 		const DirInfo &Info;
 		OpenPluginInfo &PluginInfo;
-		const FileListItem *Item = nullptr;
+		int ItemIndex = -1;
 		bool CompletedSizesChanged = false;
 		clock_t NextDraw = GetProcessUptimeMSec() + 150;
 
@@ -4225,8 +4225,8 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 					Panel.ShowList(FALSE, 0, PluginInfo);
 					CompletedSizesChanged = false;
 				}
-				if (Item)
-					Panel.ShowDirSizeProgress(*Item, Info);
+				if (ItemIndex >= 0)
+					Panel.ShowDirSizeProgress(ItemIndex, Info);
 				NextDraw = Now + 100;
 			}
 		}
@@ -4237,11 +4237,11 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 	DirInfo di;
 	ProgressTracker Tracker(*this, di, PluginInfo);
 	DWORD SelDirCount = 0;
-	const auto CountSize = [&](const FileListItem &Item, const wchar_t *Name) {
+	const auto CountSize = [&](int Index, const wchar_t *Name) {
 		if (PanelMode == PLUGIN_PANEL && !(PluginInfo.Flags & OPIF_REALNAMES))
-			return di.FromPlugin(hPlugin, Item.strName) != 0;
+			return di.FromPlugin(hPlugin, ListData[Index]->strName) != 0;
 
-		Tracker.Item = &Item;
+		Tracker.ItemIndex = Index;
 		const int Result = di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,
 				nullptr, &Tracker);
 		if (Result == -1)
@@ -4285,11 +4285,12 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 	// Рефреш текущему времени для фильтра перед началом операции
 	Filter->UpdateCurrentTime();
 
-	for (auto &Item : ListData) {
+	for (int Index = 0; Index < ListData.Count(); ++Index) {
+		auto *Item = ListData[Index];
 		if (Item->Selected && (Item->FileAttr & FILE_ATTRIBUTE_DIRECTORY)) {
 			SelDirCount++;
 
-			if (CountSize(*Item, Item->strName)) {
+			if (CountSize(Index, Item->strName)) {
 				SelFileSize-= Item->FileSize;
 				SelFileSize+= di.FileSize;
 				Item->FileSize = di.FileSize;
@@ -4298,7 +4299,7 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 				LargestFilSize = std::max(di.FileSize, LargestFilSize);
 				LargestFilSizeL = std::max(di.FileSize, LargestFilSizeL);
 				LargestFilPhysSize = std::max(di.PhysicalSize, LargestFilPhysSize);
-				Tracker.Item = nullptr;
+				Tracker.ItemIndex = -1;
 				Tracker.CompletedSizesChanged = true;
 				Tracker.Draw();
 			} else
@@ -4309,7 +4310,7 @@ void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 	if (!SelDirCount) {
 		ASSERT(CurFile < ListData.Count());
 		auto &Item = *ListData[CurFile];
-		if (CountSize(Item, TestParentFolderName(Item.strName) ? L"." : Item.strName.CPtr())) {
+		if (CountSize(CurFile, TestParentFolderName(Item.strName) ? L"." : Item.strName.CPtr())) {
 			Item.FileSize = di.FileSize;
 			Item.PhysicalSize = di.PhysicalSize;
 			Item.ShowFolderSize = 1;

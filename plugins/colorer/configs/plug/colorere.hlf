@@ -17,6 +17,8 @@ $# Contents#
 
     ~Schemes settings~@confighrc@
 
+    ~Spell checking~@spellcheck@
+
     ~About authors~@author@
 
 @config
@@ -223,6 +225,101 @@ some problems occurs in current syntax.
 
   #C Configuration#
     Calls FarColorer ~configuration menu~@config@.
+
+    ~Spell checking~@spellcheck@
+
+@spellcheck
+$^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#
+$# Spell checking#
+
+  ~FarColorer~@contents@ uses the selected syntax scheme to identify text to
+check, and uses dictionaries from the system's #Enchant 2# library.
+   Enchant official site: ~https://rrthomas.github.io/enchant~@https://rrthomas.github.io/enchant@
+   Enchant in repositories: ~https://repology.org/project/enchant/versions~@https://repology.org/project/enchant/versions@
+
+  Open #Spell checking# from the editor's #F11# plugin commands menu.
+
+  #1 Correct word under cursor#
+    Opens a list of spelling suggestions. Choosing one replaces that word.
+
+  #This file#
+
+  #2 Check as plain text#
+    Use plain text spelling rules for this file, including when correcting a
+word under the cursor. This is useful when the selected scheme skips the text
+you want to check. FarColorer remembers the setting when you reopen the file.
+
+@??Dictionaries
+  #3 Dictionaries...#
+    Choose dictionaries for the current file. FarColorer remembers the choice
+when you reopen it. Choose #Use the default dictionaries# to follow the
+global setting again.
+
+  #All files#
+
+  #4 Enable spell checking#
+    Enables editor spell checking. This option is on by default.
+
+  #5 Underline misspellings#
+    Underlines misspellings in plain text, prose in supported formats such as
+Markdown, HTML and TeX, and source comments. While you edit a word, its
+underline is paused. Finishing the word or moving the cursor out of it
+checks it again. This option is on by default.
+
+  #6 Check string literals#
+    Checks text in recognized string regions. Escapes, delimiters, and
+regular-expression regions are skipped where Colorer identifies them.
+This option is off by default.
+
+@??DefDictionaries
+  #7 Default dictionaries...#
+    US English (#en_US#) and Russian (#ru_RU#) are selected initially. A word
+is accepted if any selected dictionary recognizes it. #Use the system locale#
+takes the language from far2l's locale. If it specifies no language,
+FarColorer checks #LANG#, then falls back to #en_US#.
+
+@??Exclusions
+  #8 Spelling exclusions...#
+    Enter a comma-separated list of Far masks. Masks match the file name
+without its directory. For example, #*.log,*.log[.-][0-9]*# covers
+#app.log#, #app.log.1# and #app.log-2026-12-07#.
+The default covers #.log#, #.trc#, #.trace#, #.out#, #.err#, #syslog#
+and #messages#, including numbered and dated rotations.
+Matching files skip both underlining and manual correction. Clear the
+field and press #OK# to remove the exclusions.
+
+  Notes:
+
+    #1.# In either list ~3 Dictionaries...~@??Dictionaries@
+and ~7 Default dictionaries...~@??DefDictionaries@,
+press #Enter# or click a checked row to keep the current selection.
+Choosing an unchecked row directly uses that choice alone.
+To use several dictionaries, toggle their checkmarks with #Space#, then
+press #Enter# or click to save the checked set. #Esc# cancels changes.
+Unavailable dictionaries are marked. Reopen the list after installing one
+to retry loading it.
+
+    #2.# The Spell checking menu reports an unavailable library or dictionary
+when spelling is enabled. If the #Enchant 2# library is installed outside
+the loader's search path, set #FARCOLORER_ENCHANT_LIBRARY# to its absolute path
+in far2l's environment.
+
+    #3.# To quickly invoke the plugin, you can use
+~macros~@:KeyMacro@, assigning it to any shortcuts of your choice - for example,
+the #AltS# key and Mouse right click #MsRClick#:
+
+    In #far2l# add to the #~~/.config/far2l/settings/key_macros.ini# the following lines:
+ #[KeyMacros/Editor/AltS]#
+ #Description=Spellcheck Current Word Corrections#
+ #DisableOutput=1#
+ #Sequence=F11 $if(menu.select("Spell checking",2)>0) Enter 1 $else Esc $end#
+
+ #[KeyMacros/Editor/MsRClick]#
+ #Description=Spellcheck by Right Mouse Click#
+ #DisableOutput=1#
+ #Sequence=MsLClick F11 $if(menu.select("Spell checking",2)>0) Enter 1 $else Esc $end#
+
+    After restarting far2l macros will be available for use.
 
 @hrd
 $^#FarColorer is a syntax highlighting plugin for far2l (fork of Far Manager)#

@@ -12,6 +12,8 @@ static bool inEventProcess = false;
 static bool inInputProcess = false;
 static bool isSynchroPending = false;
 
+enum PluginMenuItem { ColorerMenu, SpellingMenu, PluginMenuCount };
+
 std::unique_ptr<CerrLogger> logger;
 
 SHAREDSYMBOL void PluginModuleOpen(const char* path)
@@ -66,16 +68,17 @@ SHAREDSYMBOL void WINAPI SetStartupInfoW(const struct PluginStartupInfo* fei)
 */
 SHAREDSYMBOL void WINAPI GetPluginInfoW(struct PluginInfo* nInfo)
 {
-  static wchar_t* PluginMenuStrings;
+  static const wchar_t* pluginMenuStrings[PluginMenuCount];
   memset(nInfo, 0, sizeof(*nInfo));
 	nInfo->SysID = 0xD2F36B62;
   nInfo->Flags = PF_EDITOR | PF_VIEWER | PF_DISABLEPANELS;
   nInfo->StructSize = sizeof(*nInfo);
   nInfo->PluginConfigStringsNumber = 1;
-  nInfo->PluginMenuStringsNumber = 1;
-  PluginMenuStrings = (wchar_t*) GetMsg(mName);
-  nInfo->PluginConfigStrings = &PluginMenuStrings;
-  nInfo->PluginMenuStrings = &PluginMenuStrings;
+  nInfo->PluginMenuStringsNumber = PluginMenuCount;
+  pluginMenuStrings[ColorerMenu] = GetMsg(mName);
+  pluginMenuStrings[SpellingMenu] = GetMsg(mSpellTitle);
+  nInfo->PluginConfigStrings = &pluginMenuStrings[ColorerMenu];
+  nInfo->PluginMenuStrings = pluginMenuStrings;
 }
 
 /**
@@ -91,11 +94,24 @@ SHAREDSYMBOL void WINAPI ExitFARW()
 */
 SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
 {
-  if (OpenFrom == OPEN_EDITOR || OpenFrom == (OPEN_FROMMACRO | MACROAREA_EDITOR)) {
-    editorSet->openMenu();
-  }
-  if (OpenFrom == OPEN_VIEWER || OpenFrom == (OPEN_FROMMACRO | MACROAREA_VIEWER)) {
-    editorSet->openMenu(false);
+  const bool inEditor = OpenFrom == OPEN_EDITOR || OpenFrom == (OPEN_FROMMACRO | MACROAREA_EDITOR);
+  const bool inViewer = OpenFrom == OPEN_VIEWER || OpenFrom == (OPEN_FROMMACRO | MACROAREA_VIEWER);
+  if (inEditor || inViewer) {
+    if (Item == SpellingMenu && inViewer) {
+      const wchar_t* items[] = {GetMsg(mSpellTitle), GetMsg(mSpellEditorOnly)};
+      Info.Message(Info.ModuleNumber, FMSG_MB_OK, L"spellcheck", items, 2, 0);
+    }
+    else {
+      if (!editorSet) {
+        editorSet = new FarEditorSet();
+      }
+      if (Item == SpellingMenu) {
+        editorSet->openSpellingMenu();
+      }
+      else {
+        editorSet->openMenu(inEditor);
+      }
+    }
   }
 
   return INVALID_HANDLE_VALUE;

@@ -2137,13 +2137,17 @@ const wchar_t *Edit::GetStringAddr(int &Length, const wchar_t **EOL)
 
 int Edit::GetSelString(wchar_t *Data, int MaxSize)
 {
+	if (MaxSize <= 0)
+		return FALSE;
+
 	MyEcoLazy::Use my(fields);
-	if (my->SelStart == -1 || (my->SelEnd != -1 && my->SelEnd <= my->SelStart) || my->SelStart >= Str.Size()) {
+	const int End = my->SelEnd == -1 ? Str.Size() : std::min(my->SelEnd, Str.Size());
+	if (my->SelStart < 0 || End <= my->SelStart) {
 		*Data = 0;
 		return FALSE;
 	}
 
-	int CopyLength = Min(MaxSize, Max(0, (my->SelEnd != -1) ? my->SelEnd - my->SelStart : Str.Size() - my->SelStart));
+	const int CopyLength = std::min(MaxSize, End - my->SelStart);
 
 	Str.CopyTo(Data, my->SelStart, CopyLength);
 	if (CopyLength < MaxSize) {
@@ -2155,12 +2159,13 @@ int Edit::GetSelString(wchar_t *Data, int MaxSize)
 int Edit::GetSelString(FARString &strStr)
 {
 	MyEcoLazy::Use my(fields);
-	if (my->SelStart == -1 || (my->SelEnd != -1 && my->SelEnd <= my->SelStart) || my->SelStart >= Str.Size()) {
+	const int End = my->SelEnd == -1 ? Str.Size() : std::min(my->SelEnd, Str.Size());
+	if (my->SelStart < 0 || End <= my->SelStart) {
 		strStr.Clear();
 		return FALSE;
 	}
 
-	int CopyLength = Max(0, (my->SelEnd != -1) ? my->SelEnd - my->SelStart : Str.Size() - my->SelStart);
+	const int CopyLength = End - my->SelStart;
 
 	wchar_t *Data = strStr.GetBuffer(CopyLength);
 	Str.CopyTo(Data, my->SelStart, CopyLength);

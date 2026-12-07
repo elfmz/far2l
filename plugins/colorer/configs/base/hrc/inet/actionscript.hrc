@@ -47,9 +47,20 @@
 
       <scheme name="jsMETA"/>
 
-      <scheme name="RE">
+      <scheme name="QuotedString">
+         <regexp match="/\\u[0-9A-Fa-f]{4}/" region0="StringContent"/>
+         <regexp match="/\\x[0-9A-Fa-f]{2}/" region0="StringContent"/>
          <regexp match="/\\./" region0="StringContent"/>
          <inherit scheme="jsMETA"/>
+      </scheme>
+
+      <scheme name="DoubleQuotedString">
+         <regexp match="/\\u[0-9A-Fa-f]{4}/" region0="StringContent"/>
+         <inherit scheme="c:StringContent"/>
+      </scheme>
+
+      <scheme name="RE">
+         <inherit scheme="QuotedString"/>
       </scheme>
 
       <scheme name="actionscript">
@@ -71,8 +82,10 @@
 <!-- Numbers -->
          <inherit scheme="def:Number"/>
 <!-- Strings -->
-         <inherit scheme="c:String"/>
-         <block start="/\x27/" end="/\x27/" scheme="RE" region="String"/>
+         <inherit scheme="c:String">
+            <virtual scheme="c:StringContent" subst-scheme="DoubleQuotedString"/>
+         </inherit>
+         <block start="/\x27/" end="/\x27/" scheme="QuotedString" region="String"/>
 
          <block start="/( [\=\!]\~ |
                          [^&lt;\]\}\)\+\-\w\s\/] |

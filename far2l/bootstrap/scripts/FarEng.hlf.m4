@@ -3899,17 +3899,17 @@ always equal to zero.
 
 @Bookmarks
 $ #Bookmarks#
-    Bookmarks are designed to provide fast access to frequently used
-folders. Press #Ctrl-Shift-0..9#, to create a shortcut to the current folder.
-To change to the folder recorded in the shortcut, press #RightCtrl-0..9#. If
-#RightCtrl-0..9# pressed in edit line, it inserts the shortcut path into the
-line. Bookmarks are also available from Location menu.
+    Press #Ctrl+Shift+0..9# to add the current folder to a digit. To open a
+bookmark, press #RightCtrl+0..9# or #Ctrl+Alt+0..9#. A single bookmark opens
+immediately. If the digit has several bookmarks, choose a folder from the
+popup menu. In an edit line, #RightCtrl+0..9# inserts the chosen path.
+Bookmarks are also available from the Location menu.
 
-    The #Show bookmarks# item in the ~Commands menu~@CmdMenu@ may be
-used to view, set, edit and delete bookmarks on different shortcuts.
-
-    You can move selected bookmark to upper/lower position by pressing
-#Shift+Up# and #Shift+Down# keys.
+    In #Folder bookmarks# in the ~Commands menu~@CmdMenu@, press #Ins# to add
+the current folder to the selected digit. Press #Right# on a digit to manage
+its bookmarks. Use #F4# to edit the path and optional name, #Del# to remove a
+bookmark, and #Shift+Up# or #Shift+Down# to change the order. Leave the name
+empty to display the path in bookmark menus.
 
     When you are editing a bookmark (#F4#), you cannot create a bookmark to a
 plugin panel.

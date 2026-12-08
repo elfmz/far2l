@@ -3429,13 +3429,17 @@ $ #Mappa gyorsbillentyűk#
     A mappa gyorsbillentyűkkel a sűrűn használt mappákat egyszerűbben érhetjük
 el, ha a #Ctrl-Shift-0...9# kombináció lenyomásával gyorsbillentyűt rendelünk
 az aktív panel aktuális mappájához. A gyorsbillentyűkhöz rendelt mappákra a
-#JobbCtrl-0...9# lenyomásával válthatunk. Ha a gyorsbillentyűket szövegbeviteli
-sorban használjuk, a FAR beilleszti a sorba a mappa elérési útvonalát.
+#JobbCtrl-0...9# lenyomásával válthatunk. Egy számhoz több mappa is
+rendelhető. Ilyenkor a megjelenő menüből választhatunk. Szövegbeviteli
+sorban a FAR beilleszti a kiválasztott mappa elérési útvonalát.
 
     A ~Parancsok menü~@CmdMenu@ #Mappa gyorsbillentyűk# menüpontjában
 megnézhetjük, beállíthatjuk, szerkeszthetjük vagy törölhetjük a mappákhoz
 rendelt gyorsbillentyűket. A menüben az #Ins# lenyomása a FAR aktív paneljének
-elérési útvonalát rendeli hozzá az aktuális gyorsbillentyűhöz.
+elérési útvonalát hozzáadja az aktuális gyorsbillentyűhöz. A #Jobbra#
+billentyű megnyitja a kiválasztott számhoz tartozó mappák listáját.
+Az #F4# billentyűvel az elérési út és a név szerkeszthető. Ha a név üres,
+a menü az elérési utat jeleníti meg.
 
     Szerkesztéssel (#F4#) pluginnel emulált panelekhez nem rendelhetünk
 gyorsbillentyűt.

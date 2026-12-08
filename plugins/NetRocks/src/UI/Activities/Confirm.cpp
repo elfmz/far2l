@@ -51,13 +51,16 @@ bool ConfirmRemove::Ask()
 ConfirmSitesDisposition::ConfirmSitesDisposition(What w, bool mv)
 	: _warning(mv)
 {
+	int buttons_y = 4;
 	switch (w) {
 		case W_REMOVE:
 			_di.SetBoxTitleItem(MRemoveSitesTitle);
 			_di.Add(DI_TEXT, 5,2,62,2, 0, MRemoveSitesText);
-			_di.Add(DI_TEXT, 4,3,63,3, DIF_BOXCOLOR | DIF_SEPARATOR);
-			_i_proceed = _di.Add(DI_BUTTON, 7,4,29,4, DIF_CENTERGROUP, MProceedRemoval);
+			_di.Add(DI_TEXT, 5,3,62,3, 0, MRemoveSitesHint);
+			_di.Add(DI_TEXT, 4,4,63,4, DIF_BOXCOLOR | DIF_SEPARATOR);
+			_i_proceed = _di.Add(DI_BUTTON, 7,5,29,5, DIF_CENTERGROUP, MProceedRemoval);
 			_warning = true;
+			buttons_y = 5;
 			break;
 
 		case W_RELOCATE:
@@ -82,7 +85,7 @@ ConfirmSitesDisposition::ConfirmSitesDisposition(What w, bool mv)
 			break;
 	}
 
-	_i_cancel = _di.Add(DI_BUTTON, 38,4,58,4, DIF_CENTERGROUP, MCancel);
+	_i_cancel = _di.Add(DI_BUTTON, 38,buttons_y,58,buttons_y, DIF_CENTERGROUP, MCancel);
 
 	SetFocusedDialogControl((w == W_REMOVE) ? _i_cancel : _i_proceed);
 	SetDefaultDialogControl((w == W_REMOVE) ? _i_cancel : _i_proceed);

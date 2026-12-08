@@ -169,9 +169,10 @@ bool SitesConfigLocation::Remove(const std::string &sub)
 		return false;
 	}
 
-
-	if (!SitesConfig(tmp).EnumSites().empty()) {
-		return false;
+	std::vector<std::string> children;
+	tmp.Enum(children);
+	for (const auto &child : children) {
+		tmp.Remove(child);
 	}
 
 	unlink(tmp.TranslateToSitesConfigPath().c_str());

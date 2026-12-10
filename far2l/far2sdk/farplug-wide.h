@@ -2510,12 +2510,15 @@ enum OPENPLUGIN_OPENFROM
 	OPEN_FILEPANEL          = 7,
 	OPEN_DIALOG             = 8,
 	OPEN_ANALYSE            = 9,
+	OPEN_FROMPLUGIN         = 10, // Item is plugin-specific data from PCTL_CALLPLUGIN
 
 	OPEN_FROMMACRO_MASK     = 0x000F0000,
 
 	OPEN_FROMMACRO          = 0x00010000,
 	OPEN_FROMMACROSTRING    = 0x00020000,
 };
+
+#define PLUGIN_OPEN_HANDLED ((HANDLE)(-2)) // handled without opening a panel
 
 enum FAR_PKF_FLAGS
 {
@@ -2544,7 +2547,14 @@ enum FAR_PLUGINS_CONTROL_COMMANDS
 	PCTL_UNLOADPLUGIN       = 1,
 	PCTL_FORCEDLOADPLUGIN   = 2,
 
-	PCTL_CACHEFORGET		= 3 // forgets cached information for specified plugin
+	PCTL_CACHEFORGET		= 3, // forgets cached information for specified plugin
+	PCTL_CALLPLUGIN         = 4, // Param2 points to a FarPluginCall
+};
+
+struct FarPluginCall
+{
+	const wchar_t *ModuleName; // module filename without a directory
+	INT_PTR Item;              // data for OPEN_FROMPLUGIN
 };
 
 enum FAR_PLUGIN_LOAD_TYPE

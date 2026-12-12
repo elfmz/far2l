@@ -329,7 +329,7 @@
         <filename>/\.[^ptr]??html?$/i</filename>
         <firstline>/^\s*&lt;((!DOCTYPE\s+)?HTML|!\-\-)/i</firstline>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
             <param name="conditional-comments" value="true" description="IE conditional comments" />
             <param name="html-pairs" value="true" description="Highlighting some known HTML Pair tags. Please, use &lt; /&gt; syntax for singles like p, td, tr etc.." />
         </parameters>
@@ -406,7 +406,7 @@
         <firstline>/^&lt;\?(php)/</firstline>
         <firstline weight='2'>/^#!\S*(php)/</firstline>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
             <param name="posix-re" value="false" description='Use eregs highlightning' />
             <param name="include-base-consts" value="true" description='PHP Predefined Constants' />
             <param name="docblock" value="true" description="DocBlock highlightning" />
@@ -784,14 +784,14 @@
         <location link="misc/markdown.hrc" />
         <filename>/\.(text|md|markdown)$/i</filename>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
         </parameters>
     </prototype>
     <prototype name="typst" group="scripts" description="Typst">
         <location link="misc/typst.hrc" />
         <filename>/\.typ$/i</filename>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
         </parameters>
     </prototype>
     <prototype name="mdx" group="scripts" description="MDX">
@@ -937,7 +937,7 @@
         <location link="scripts/tex.hrc" />
         <filename>/\.(tex|cls|sty|ltx|ltr|dtx)$/i</filename>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
         </parameters>
     </prototype>
     <prototype name="graphviz" group="scripts" description="GraphViz dot">
@@ -1273,7 +1273,7 @@
         <location link="misc/mediawiki.hrc" />
         <filename>/\.(mw|mediawiki)$/i</filename>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
         </parameters>
     </prototype>
     <prototype name="go-template" group="misc" description="Go Template">
@@ -1306,7 +1306,7 @@
         <filename>/(read\.?me|\.txt$|\.rus|\.nfo|\.log|.*install.*|.*ChangeLog.*|AUTHORS|COPYING|FAQ|LICENSE|TODO$)/i</filename>
         <filename>/\.spo/ix</filename>
         <parameters>
-            <param name="spell-text" value="yes" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
         </parameters>
     </prototype>
 
@@ -1314,7 +1314,7 @@
         <location link="base/default.hrc" />
         <filename weight='1'>//</filename>
         <parameters>
-            <param name="spell-text" value="no" description="Unmarked text is prose for spell checking" />
+            <param name="spellcheck-text" value="no" description="Unmarked text is prose for spell checking" />
             <!-- firstline -->
             <param name='firstlines' value='4' description="lines for 'firstline'" />
             <param name='firstlinebytes' value='500' description="bytes for 'firstline'" />

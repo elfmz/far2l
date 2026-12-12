@@ -24,7 +24,7 @@
       <region name="XmlContent" parent="def:String"/>
       <region name="StandardType" parent="def:Keyword"/>
       <region name="StandardProperty" parent="def:Identifier"/>
-      <region name="RegExp" parent="def:String" spell="no"/>
+      <region name="RegExp" parent="def:String" spellcheck="no"/>
 
       <scheme name="jComment">
          <keywords region="CommentContent">

@@ -18,7 +18,7 @@
 
     <import type="def"/>
 
-    <region name="Heading" parent="def:KeywordStrong" spell="yes"/>
+    <region name="Heading" parent="def:KeywordStrong" spellcheck="yes"/>
     <region name="Hash" parent="def:FunctionKeyword"/>
 
     <scheme name="typst">

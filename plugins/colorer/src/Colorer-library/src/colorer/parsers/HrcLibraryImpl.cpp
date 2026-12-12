@@ -515,22 +515,22 @@ void HrcLibrary::Impl::addTypeRegion(const XMLNode& elem)
   const auto qname2 =
       qualifyForeignName(regionParent.isEmpty() ? nullptr : &regionParent, QualifyNameType::QNT_DEFINE, true);
 
-  auto spell = Region::Spell::Inherit;
-  const auto& spellAttr = elem.getAttrValue(hrcRegionAttrSpell);
-  if (!spellAttr.isEmpty()) {
-    if (spellAttr.compare(value_yes) == 0) {
-      spell = Region::Spell::Yes;
+  auto spellcheck = Region::Spellcheck::Inherit;
+  const auto& spellcheckAttr = elem.getAttrValue(hrcRegionAttrSpellcheck);
+  if (!spellcheckAttr.isEmpty()) {
+    if (spellcheckAttr.compare(value_yes) == 0) {
+      spellcheck = Region::Spellcheck::Yes;
     }
-    else if (spellAttr.compare(value_no) == 0) {
-      spell = Region::Spell::No;
+    else if (spellcheckAttr.compare(value_no) == 0) {
+      spellcheck = Region::Spellcheck::No;
     }
     else {
-      COLORER_LOG_ERROR("Invalid spell value '%' on region '%'", spellAttr, *qname1);
+      COLORER_LOG_ERROR("Invalid spellcheck value '%' on region '%'", spellcheckAttr, *qname1);
     }
   }
 
   const Region* region =
-      new Region(*qname1, &regionDescr, getRegion(qname2.get()), regionNamesVector.size(), spell);
+      new Region(*qname1, &regionDescr, getRegion(qname2.get()), regionNamesVector.size(), spellcheck);
   regionNamesVector.push_back(region);
   regionNamesHash.try_emplace(*qname1, region);
 }

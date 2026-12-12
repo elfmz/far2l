@@ -21,7 +21,7 @@
 
     <region name="Comment" parent="def:Comment"/>
     <region name="Negation" parent="def:Keyword"/>
-    <region name="Pattern" parent="def:String" spell="no"/>
+    <region name="Pattern" parent="def:String" spellcheck="no"/>
     <region name="Wildcard" parent="def:Symbol"/>
     <region name="Escape" parent="def:SymbolStrong"/>
     <region name="Error" parent="def:Error"/>

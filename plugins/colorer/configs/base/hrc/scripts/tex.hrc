@@ -20,13 +20,13 @@
 
       <import type="def"/>
 
-      <region name="Formula" parent="Insertion" spell="no"/>
+      <region name="Formula" parent="Insertion" spellcheck="no"/>
       <region name="Comment" parent="Comment"/>
       <region name="Symb" parent="Symbol"/>
       <region name="Word" parent="Keyword"/>
       <region name="Numb" parent="Number"/>
-      <region name="Bracket" spell="yes"/>
-      <region name="Verbatim" spell="no"/>
+      <region name="Bracket" spellcheck="yes"/>
+      <region name="Verbatim" spellcheck="no"/>
       <region name="LargeBracket" parent="Label"/>
 
 

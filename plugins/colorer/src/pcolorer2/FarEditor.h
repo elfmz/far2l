@@ -159,7 +159,7 @@ class FarEditor : public LineSource
   const std::string& defaultSpellLanguage;
   std::string spellLanguageOverride;
   bool spellAsPlainText = false;
-  bool spellTextByDefault = false;
+  bool spellcheckTextByDefault = false;
   const Region* stringRegion = nullptr;
   const Region* textRegion = nullptr;
   struct SpellCursor {
@@ -217,7 +217,7 @@ class FarEditor : public LineSource
   void showOutliner(Outliner* outliner);
   void addFARColor(int lno, int s, int e, const color& col, bool add_style = true,
                    bool spellUnderline = false) const;
-  bool schemeSpellsText(const Scheme* scheme) const;
+  bool schemeSpellcheckText(const Scheme* scheme) const;
   bool spanSpellable(const LineRegion& span) const;
   std::vector<SpellWord> eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
                                             bool fullPlainLine = false);

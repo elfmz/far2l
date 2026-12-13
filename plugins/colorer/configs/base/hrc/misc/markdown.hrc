@@ -88,6 +88,7 @@ Contributors:
 <region name="HeadMark"      parent="BlindMark"          description="#, ##, ..., ######"/>
 <region name="LinkMark"      parent="BlindMark"          description="[]() or [][] or []"/>
 <region name="LinkDest"      parent="def:URI"            description="Link destination in [Ref]: Address"/>
+<region name="BareUrl"       spellcheck="no"/>
 <region name="LinkTitle"     parent="def:String" spellcheck="yes" description="Optional title in [Ref]: Address 'Title'"/>
 <region name="QuoteMark"     parent="BlindMark"          description=">, >>, ..."/>
 <region name="Reference"     parent="BlindMark"          description="[Ref]: prefix of a link reference definition"/>
@@ -132,6 +133,7 @@ Contributors:
 <entity name="Blank" value="^\s*$"/>
 <entity name="LEnd" value="^(?:%Top;|\s*%List2;|{,3}%Fence;|%i3;%Quote;)?="/>
 <entity name="PEnd" value="^(?:%Top;| {,3}:\s+\S|{,3}%Fence;|%i3;%Quote;)?="/>
+<entity name="UnderscoreOpen" value="(?:^|[\s{P}{S}-[_#@\\]]?#1)"/>
 
 <scheme name="Escape">
   <regexp match="/(?{Escape}\\([\!\&quot;\#\$\%\&amp;\'\(\)\*\+\,\-\.\/\:\;\&lt;\=\&gt;\?\@\[\\\]\^\_\`\{\|\}\~]|$))/"/>
@@ -303,6 +305,7 @@ Contributors:
   <inherit scheme="Template"/>
   <inherit scheme="HtmlBlock"/>
   <inherit scheme="Html"/>
+  <regexp match="/\b(?:[a-z]+:\/\/|www\.)[^\s&lt;&gt;)`&quot;]+/i" region="BareUrl" priority="low"/>
   <regexp match="/\|/" region="ShownMark"/>
   <!-- Mark trailing underscores for spelling without consuming text from the syntax rules. -->
   <regexp match="/(?:^|\s?#1)(?:[^\W_]+(?{WordEdge}_+)(?:$|\W))?=/"/>
@@ -313,7 +316,7 @@ Contributors:
   start="/(?{start}\*)[^\s*]?=/" end="/[^\s*]?#1(?{end}\*)|%LEnd;/"/>
 
   <block scheme="StrongSpan" region="EmText" region00="EmphasisMark" region10="EmphasisMark"
-  start="/(?:^|\s?#1)(?{start}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%LEnd;/"/>
+  start="/%UnderscoreOpen;(?{start}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -323,7 +326,7 @@ Contributors:
   start="/(?{start}\*)[^\s*]?=/" end="/[^\s*]?#1(?{end}\*)|%PEnd;/"/>
 
   <block scheme="PStrongSpan" region="EmText" region00="EmphasisMark" region10="EmphasisMark"
-  start="/(?:^|\s?#1)(?{start}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%PEnd;/"/>
+  start="/%UnderscoreOpen;(?{start}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -333,7 +336,7 @@ Contributors:
   start="/(?{start}\*{2,3})[^\s*]?=/" end="/[^\s*]?#1(?{end}\y{start})|%LEnd;/"/>
 
   <block scheme="EmSpan" region="StrongText" region00="StrongEmphasisMark" region10="StrongEmphasisMark"
-  start="/(?:^|\s?#1)(?{start}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%LEnd;/"/>
+  start="/%UnderscoreOpen;(?{start}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -343,7 +346,7 @@ Contributors:
   start="/(?{start}\*{2,3})[^\s*]?=/" end="/[^\s*]?#1(?{end}\y{start})|%PEnd;/"/>
 
   <block scheme="PEmSpan" region="StrongText" region00="StrongEmphasisMark" region10="StrongEmphasisMark"
-  start="/(?:^|\s?#1)(?{start}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%PEnd;/"/>
+  start="/%UnderscoreOpen;(?{start}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>

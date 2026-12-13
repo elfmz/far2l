@@ -123,6 +123,7 @@ enum LanguageID
 
 	MRemoveSitesTitle,
 	MRemoveSitesText,
+	MRemoveSitesHint,
 	MCopySitesTitle,
 	MCopySitesText,
 	MMoveSitesTitle,

@@ -121,6 +121,7 @@
 
 "Remove connection site(s)"
 "Remove selected connection site(s) settings?"
+"Use F6 instead to move, you'll get a backup"
 "Copy connection site(s)"
 "Copy selected connection site(s) settings?"
 "Move connection site(s)"

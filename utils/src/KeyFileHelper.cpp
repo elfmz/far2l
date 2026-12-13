@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <new>
 #include <stdexcept>
 #include <algorithm>
 
@@ -434,7 +435,11 @@ static bool LoadKeyFileContentStrict(const std::string &filename, struct stat &f
 		return false;
 	}
 
-	content.resize(static_cast<size_t>(filestat.st_size));
+	try {
+		content.resize(static_cast<size_t>(filestat.st_size));
+	} catch (const std::bad_alloc &) {
+		return false;
+	}
 	for (size_t offset = 0; offset < content.size();) {
 		const auto count = read(fd, content.data() + offset, content.size() - offset);
 		if (count <= 0) {

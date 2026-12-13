@@ -6,6 +6,7 @@ namespace
 {
 const UnicodeString spellcheckTextParam("spellcheck-text");
 const UnicodeString spellcheckTextYes("yes");
+const UnicodeString plainTextType("text");
 
 // Adjacent camelCase parts share a boundary: prefer the part holding the character under
 // the caret, then the word that ends at the caret.
@@ -272,8 +273,19 @@ void FarEditor::correctSpelling()
     baseEditor->lineCountEvent(editor.TotalLines);
     regions = baseEditor->getLineRegions(editor.CurLine);
   }
-  const auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
+  auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
   const auto* word = wordAtCaret(words, editor.CurPos);
+  if (word == nullptr && maxLineLength > 0 && source.StringLength > maxLineLength) {
+    const auto* type = getFileType();
+    if (type != nullptr && type->getName().equals(&plainTextType)) {
+      words.clear();
+      appendSpellWords(words, line, line.size());
+      word = wordAtCaret(words, editor.CurPos);
+      if (word != nullptr && word->end <= maxLineLength) {
+        word = nullptr;
+      }
+    }
+  }
   if (word == nullptr) {
     const auto context = cursorContext(line, editor.CurPos);
     showSpellMessage(mSpellNoWord, context.c_str());

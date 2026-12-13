@@ -655,6 +655,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       paintSpelling(lno, start, end, col, typos);
     };
 
+    // In word-wrap mode Far reports a width that covers the visible logical lines.
     const int visibleEnd = ei.LeftPos + ei.WindowSizeX;
     const auto background = lno == ei.CurLine && showHorizontalCross ? horzCrossColor : convert(nullptr);
     addFARColor(lno, 0, visibleEnd, background);
@@ -674,8 +675,6 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     bool vertCrossDone = false;
 
     if (drawSyntax) {
-      // Keep the syntax colors for misspellings on later wrapped rows.
-      const int syntaxEnd = typos.empty() ? visibleEnd : std::max(visibleEnd, typos.back().end);
       for (; l1; l1 = l1->next) {
         if (l1->special) {
           continue;
@@ -683,7 +682,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
         if (l1->start == l1->end) {
           continue;
         }
-        if (l1->start > syntaxEnd) {
+        if (l1->start > visibleEnd) {
           continue;
         }
         if (l1->end != -1 && l1->end < ei.LeftPos - ei.WindowSizeX) {

@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <iterator>
+#include <new>
 #include <optional>
 #include "FarHrcSettings.h"
 #include "tools.h"
@@ -134,10 +136,15 @@ bool readKeyFileSnapshot(const std::string& target, KeyFileSnapshot& snapshot)
   }
   FDScope source(target.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
   struct stat opened {};
-  if (!source.Valid() || fstat(source, &opened) != 0 || !sameFileVersion(snapshot.version, opened)) {
+  if (!source.Valid() || fstat(source, &opened) != 0 || !sameFileVersion(snapshot.version, opened) ||
+      opened.st_size < 0 || static_cast<std::uintmax_t>(opened.st_size) > snapshot.contents.max_size()) {
     return false;
   }
-  snapshot.contents.resize(opened.st_size);
+  try {
+    snapshot.contents.resize(static_cast<size_t>(opened.st_size));
+  } catch (const std::bad_alloc&) {
+    return false;
+  }
   return ReadAll(source, snapshot.contents.data(), snapshot.contents.size()) == snapshot.contents.size() &&
       fstat(source, &opened) == 0 && sameFileVersion(snapshot.version, opened);
 }
@@ -375,9 +382,10 @@ void FarEditorSet::openSpellingMenu()
     const auto prepareSpelling = [this, editor](bool excluded) {
       if (excluded) {
         spellChecker.prepare(Opt.spellLanguage, true);
-        return true;
       }
-      return editor->prepareSpelling();
+      else {
+        editor->prepareSpelling();
+      }
     };
     const auto checked = [](bool enabled) -> DWORD { return enabled ? MIF_CHECKED : MIF_NONE; };
     // Space and Insert toggle the checkboxes and leave the menu open. Enter toggles and closes it.
@@ -454,8 +462,10 @@ void FarEditorSet::openSpellingMenu()
           }
           break;
         case mSpellLive:
-          changed = (Opt.liveSpelling || prepareSpelling(excluded)) &&
-              toggleSpellingSetting(*editor, Opt.liveSpelling, cRegLiveSpelling);
+          changed = toggleSpellingSetting(*editor, Opt.liveSpelling, cRegLiveSpelling);
+          if (changed && Opt.liveSpelling) {
+            prepareSpelling(excluded);
+          }
           break;
         case mSpellStringLiterals:
           changed = toggleSpellingSetting(*editor, Opt.checkStringLiterals, cRegSpellStringLiterals);

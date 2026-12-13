@@ -20,6 +20,7 @@
 
     <region name="Heading" parent="def:KeywordStrong" spellcheck="yes"/>
     <region name="Hash" parent="def:FunctionKeyword"/>
+    <region name="BindingName" spellcheck="no"/>
 
     <scheme name="typst">
       <block start="/\/\//" end="/$/" scheme="def:Comment" region="def:LineComment"/>
@@ -30,6 +31,7 @@
       <block start="/(\$)/" end="/(\$)/" scheme="def:empty" region="def:Insertion"
              region00="def:SymbolStrong" region10="def:SymbolStrong"/>
       <regexp match="/^=+\s+.*/" region="Heading"/>
+      <regexp match="/(#let)\s+([_{L}{Nl}][-\w{M}{Nl}{Pc}]*)/" region1="Hash" region2="BindingName"/>
       <regexp match="/#(let|set|show|import|include|if|for|while|else)\b/" region="Hash"/>
       <regexp match="/#[A-Za-z_]\w*/" region="Hash"/>
       <inherit scheme="def:Number"/>

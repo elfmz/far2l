@@ -609,6 +609,14 @@ void FarEditor::prepareSyntaxPreview(int top, int end, bool changed)
   preview->editor.visibleTextEvent(top - preview->first, end - top);
 }
 
+LineRegion* FarEditor::getDisplayLineRegions(int lno)
+{
+  if (preview && lno >= preview->first && static_cast<size_t>(lno - preview->first) < preview->lines.size()) {
+    return preview->editor.getLineRegions(lno - preview->first);
+  }
+  return baseEditor->getLineRegions(lno);
+}
+
 int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 {
   // ignore event
@@ -617,10 +625,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   }
 
   const auto ei = getEditorInfo();
-  WindowSizeX = ei.WindowSizeX;
-  WindowSizeY = ei.WindowSizeY;
-
-  baseEditor->visibleTextEvent(ei.TopScreenLine, WindowSizeY);
+  baseEditor->visibleTextEvent(ei.TopScreenLine, ei.WindowSizeY);
 
   baseEditor->lineCountEvent(ei.TotalLines);
 
@@ -647,7 +652,6 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 
   // hack against tabs in FAR's editor
   EditorConvertPos ecp {-1, ei.CurPos};
-  EditorConvertPos ecp_cl {};
   info->EditorControl(ECTL_REALTOTAB, &ecp);
   cursorRegion.reset();
 
@@ -667,26 +671,43 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
     }
   };
-  const int visibleEnd = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
-  if (drawSyntax && ei.TopScreenLine < visibleEnd && backparse > 0 &&
+  const auto applyCrosshairColor = [&](color col, const color& cross) {
+    if (foreDefault(col)) {
+      if (TrueMod) {
+        col.fg = cross.fg;
+      }
+      else {
+        col.concolor = (col.concolor & 0xF0) | (cross.concolor & 0xF);
+      }
+    }
+    if (backDefault(col)) {
+      if (TrueMod) {
+        col.bk = cross.bk;
+      }
+      else {
+        col.concolor = (col.concolor & 0xF) | (cross.concolor & 0xF0);
+      }
+    }
+    return col;
+  };
+  const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + ei.WindowSizeY);
+  if (drawSyntax && ei.TopScreenLine < endLine && backparse > 0 &&
       ei.TopScreenLine - baseEditor->getInvalidLine() > backparse) {
-    prepareSyntaxPreview(ei.TopScreenLine, visibleEnd, param == EEREDRAW_CHANGE);
+    prepareSyntaxPreview(ei.TopScreenLine, endLine, param == EEREDRAW_CHANGE);
   }
   else {
     preview.reset();
   }
 
-  const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
+  // Pair matching requires the full-document parse.
+  const bool highlightPairs = drawPairs && !preview;
   SpellCursor spellCursor;
   std::vector<std::vector<SpellWord>> visibleTypos;
   for (int lno = ei.TopScreenLine; lno < endLine; lno++) {
     LineRegion* l1 = nullptr;
 
-    if (preview) {
-      l1 = preview->editor.getLineRegions(lno - preview->first);
-    }
-    else if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
-      l1 = baseEditor->getLineRegions(lno);
+    if (drawSyntax || highlightPairs || (showSpelling && !spellAsPlainText)) {
+      l1 = getDisplayLineRegions(lno);
     }
 
     // clean line in far editor
@@ -719,15 +740,14 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     addFARColor(lno, 0, visibleEnd, background);
     paintSpelling(lno, 0, llen, background, typos);
 
+    EditorConvertPos crossPos {lno, ecp.DestPos};
     if (showVerticalCross) {
       auto col = vertCrossColor;
-      ecp_cl.StringNumber = lno;
-      ecp_cl.SrcPos = ecp.DestPos;
-      info->EditorControl(ECTL_TABTOREAL, &ecp_cl);
+      info->EditorControl(ECTL_TABTOREAL, &crossPos);
       if (!TrueMod) {
         col.concolor |= 0x10000;
       }
-      paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
+      paint(crossPos.DestPos, crossPos.DestPos + 1, col);
     }
 
     bool vertCrossDone = false;
@@ -751,23 +771,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
           color col = convert(l1->styled());
 
           if (lno == ei.CurLine && showHorizontalCross) {
-            if (foreDefault(col)) {
-              if (!TrueMod) {
-                col.concolor = (col.concolor & 0xF0) + (horzCrossColor.concolor & 0xF);
-              }
-              else {
-                col.fg = horzCrossColor.fg;
-              }
-            }
-
-            if (backDefault(col)) {
-              if (!TrueMod) {
-                col.concolor = (col.concolor & 0xF) + (horzCrossColor.concolor & 0xF0);
-              }
-              else {
-                col.bk = horzCrossColor.bk;
-              }
-            }
+            col = applyCrosshairColor(col, horzCrossColor);
           }
           if (!col.concolor) {
             continue;
@@ -789,51 +793,28 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
           }
 
           // column
-          if (showVerticalCross && crossZOrder == 0 && l1->start <= ecp_cl.DestPos &&
-              ecp_cl.DestPos < lend)
+          if (showVerticalCross && crossZOrder == 0 && l1->start <= crossPos.DestPos &&
+              crossPos.DestPos < lend)
           {
-            col = convert(l1->styled());
-
-            if (foreDefault(col)) {
-              if (!TrueMod) {
-                col.concolor = (col.concolor & 0xF0) + (vertCrossColor.concolor & 0xF);
-              }
-              else {
-                col.fg = horzCrossColor.fg;
-              }
-            }
-
-            if (backDefault(col)) {
-              if (!TrueMod) {
-                col.concolor = (col.concolor & 0xF) + (vertCrossColor.concolor & 0xF0);
-              }
-              else {
-                col.bk = horzCrossColor.bk;
-              }
-            }
-
-            ecp_cl.StringNumber = lno;
-            ecp_cl.SrcPos = ecp.DestPos;
-            info->EditorControl(ECTL_TABTOREAL, &ecp_cl);
+            // The syntax column has historically used the row color in truecolor mode.
+            const auto& cross = TrueMod ? horzCrossColor : vertCrossColor;
+            col = applyCrosshairColor(convert(l1->styled()), cross);
             if (!TrueMod) {
               col.concolor |= 0x10000;
             }
-            paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, col);
+            paint(crossPos.DestPos, crossPos.DestPos + 1, col);
             vertCrossDone = true;
           }
         }
       }
     }
     if (showVerticalCross && !vertCrossDone) {
-      ecp_cl.StringNumber = lno;
-      ecp_cl.SrcPos = ecp.DestPos;
-      info->EditorControl(ECTL_TABTOREAL, &ecp_cl);
       if (!TrueMod) {
         vertCrossColor.concolor |= 0x10000;
       }
-      paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, vertCrossColor);
+      paint(crossPos.DestPos, crossPos.DestPos + 1, vertCrossColor);
     }
-    if (drawPairs && !typos.empty()) {
+    if (highlightPairs && !typos.empty()) {
       if (visibleTypos.empty()) {
         visibleTypos.resize(endLine - ei.TopScreenLine);
       }
@@ -844,10 +825,9 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   previousSpellCursor = std::move(spellCursor);
 
   /// pair brackets
-  // Pair matching and region selection rely on the full-document parse.
   PairMatch* pm = nullptr;
 
-  if (drawPairs && !preview) {
+  if (highlightPairs) {
     pm = baseEditor->searchLocalPair(ei.CurLine, ei.CurPos);
   }
 
@@ -864,23 +844,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     color col = convert(pm->start->styled());
 
     if (showHorizontalCross) {
-      if (foreDefault(col)) {
-        if (!TrueMod) {
-          col.concolor = (col.concolor & 0xF0) + (horzCrossColor.concolor & 0xF);
-        }
-        else {
-          col.fg = horzCrossColor.fg;
-        }
-      }
-
-      if (backDefault(col)) {
-        if (!TrueMod) {
-          col.concolor = (col.concolor & 0xF) + (horzCrossColor.concolor & 0xF0);
-        }
-        else {
-          col.bk = horzCrossColor.bk;
-        }
-      }
+      col = applyCrosshairColor(col, horzCrossColor);
     }
     //
     paintPair(pm->sline, pm->start->start, pm->start->end, col);
@@ -889,26 +853,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     if (showVerticalCross && !showHorizontalCross && pm->start->start <= ei.CurPos &&
         ei.CurPos < pm->start->end)
     {
-      col = convert(pm->start->styled());
-
-      if (foreDefault(col)) {
-        if (!TrueMod) {
-          col.concolor = (col.concolor & 0xF0) + (vertCrossColor.concolor & 0xF);
-        }
-        else {
-          col.fg = vertCrossColor.fg;
-        }
-      }
-
-      if (backDefault(col)) {
-        if (!TrueMod) {
-          col.concolor = (col.concolor & 0xF) + (vertCrossColor.concolor & 0xF0);
-        }
-        else {
-          col.bk = vertCrossColor.bk;
-        }
-      }
-
+      col = applyCrosshairColor(convert(pm->start->styled()), vertCrossColor);
       col.concolor |= 0x10000;
       paintPair(pm->sline, ei.CurPos, ei.CurPos + 1, col);
     }
@@ -918,23 +863,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 
       //
       if (showHorizontalCross && pm->eline == ei.CurLine) {
-        if (foreDefault(col)) {
-          if (!TrueMod) {
-            col.concolor = (col.concolor & 0xF0) + (horzCrossColor.concolor & 0xF);
-          }
-          else {
-            col.fg = horzCrossColor.fg;
-          }
-        }
-
-        if (backDefault(col)) {
-          if (!TrueMod) {
-            col.concolor = (col.concolor & 0xF) + (horzCrossColor.concolor & 0xF0);
-          }
-          else {
-            col.bk = horzCrossColor.bk;
-          }
-        }
+        col = applyCrosshairColor(col, horzCrossColor);
       }
       //
       paintPair(pm->eline, pm->end->start, pm->end->end, col);
@@ -944,24 +873,11 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 
       //
       if (showVerticalCross && pm->end->start <= ecp.DestPos && ecp.DestPos < pm->end->end) {
-        col = convert(pm->end->styled());
-
-        if (foreDefault(col)) {
-          if (!TrueMod) {
-            col.concolor = (col.concolor & 0xF0) + (vertCrossColor.concolor & 0xF);
-          }
-          else {
-            col.fg = vertCrossColor.fg;
-          }
-        }
-
-        if (backDefault(col)) {
-          if (!TrueMod) {
-            col.concolor = (col.concolor & 0xF0) + (vertCrossColor.concolor & 0xF);
-          }
-          else {
-            col.bk = vertCrossColor.bk;
-          }
+        const auto endColor = convert(pm->end->styled());
+        col = applyCrosshairColor(endColor, vertCrossColor);
+        // In palette mode a default background here leaves the background and tints the foreground.
+        if (!TrueMod && backDefault(endColor)) {
+          col.concolor = (endColor.concolor & 0xF0) | (vertCrossColor.concolor & 0xF);
         }
 
         col.concolor |= 0x10000;

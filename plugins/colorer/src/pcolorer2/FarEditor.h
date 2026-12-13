@@ -212,8 +212,6 @@ class FarEditor : public LineSource
   bool oldOutline = false;
   bool TrueMod = true;
 
-  int WindowSizeX = 0;
-  int WindowSizeY = 0;
   bool inRedraw = false;
 
   int prevLinePosition = 0;
@@ -236,6 +234,7 @@ class FarEditor : public LineSource
   bool progressParse(int msBudget);
   bool readEditorLine(EditorGetString& line) const;
   void prepareSyntaxPreview(int top, int end, bool changed);
+  LineRegion* getDisplayLineRegions(int lno);
   void reloadTypeSettings();
   EditorInfo getEditorInfo() const;
   color convert(const StyledRegion* rd) const;

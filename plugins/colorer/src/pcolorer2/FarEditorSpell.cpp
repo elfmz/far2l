@@ -271,7 +271,7 @@ void FarEditor::correctSpelling()
   const LineRegion* regions = nullptr;
   if (!spellAsPlainText) {
     baseEditor->lineCountEvent(editor.TotalLines);
-    regions = baseEditor->getLineRegions(editor.CurLine);
+    regions = getDisplayLineRegions(editor.CurLine);
   }
   auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
   const auto* word = wordAtCaret(words, editor.CurPos);

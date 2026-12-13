@@ -267,7 +267,11 @@ void FarEditor::correctSpelling()
   }
 
   std::wstring line(source.StringText, source.StringLength);
-  const auto* regions = spellAsPlainText ? nullptr : baseEditor->getLineRegions(editor.CurLine);
+  const LineRegion* regions = nullptr;
+  if (!spellAsPlainText) {
+    baseEditor->lineCountEvent(editor.TotalLines);
+    regions = baseEditor->getLineRegions(editor.CurLine);
+  }
   const auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
   const auto* word = wordAtCaret(words, editor.CurPos);
   if (word == nullptr) {
@@ -335,7 +339,8 @@ void FarEditor::correctSpelling()
   const bool applied = info->EditorControl(ECTL_SETSTRING, &changed) != 0;
   undo.Command = EUR_END;
   info->EditorControl(ECTL_UNDOREDO, &undo);
-  if (!applied) {
+  if (!applied || !info->EditorControl(ECTL_GETSTRING, &source) || !source.StringText ||
+      std::wstring_view(source.StringText, source.StringLength) != line) {
     showSpellMessage(mSpellEditFailed);
     return;
   }

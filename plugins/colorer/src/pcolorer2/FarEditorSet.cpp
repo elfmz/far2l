@@ -282,7 +282,7 @@ void FarEditorSet::openSpellingMenu()
       editor = addCurrentEditor();
     }
 
-    const bool excluded = isSpellingExcluded();
+    bool excluded = isSpellingExcluded();
     const auto prepareSpelling = [&] {
       if (excluded) {
         editor->spellingStatus(true);
@@ -296,6 +296,7 @@ void FarEditorSet::openSpellingMenu()
     int selected = -1;
 
     while (true) {
+      excluded = isSpellingExcluded();
       const bool canCorrect = Opt.spellingEnabled && !excluded;
       const DWORD fileFlags = excluded ? MIF_DISABLE : MIF_NONE;
       const struct {
@@ -413,13 +414,13 @@ void FarEditorSet::openSpellingMenu()
           return;
         case mSpellLanguage:
           chooseSpellLanguage(*editor, true);
-          return;
+          continue;
         case mSpellDefaultLanguage:
           chooseSpellLanguage(*editor, false);
-          return;
+          continue;
         case mSpellExcludeMask:
           configureSpellExclusions();
-          return;
+          continue;
         default:
           return;
       }

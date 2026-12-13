@@ -268,7 +268,7 @@ global setting again.
 regular-expression regions are skipped where Colorer identifies them.
 This option is off by default.
 
-  #Space#, #Insert# and #Enter# toggle items #4#, #5# and #6#.
+  #Space#, #Insert# and #Enter# toggle items #2#, #4#, #5# and #6#.
 #Space# and #Insert# leave the menu open and show the new state.
 #Enter# changes the item and closes the menu.
 

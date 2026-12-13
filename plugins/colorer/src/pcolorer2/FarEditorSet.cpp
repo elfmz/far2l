@@ -353,10 +353,25 @@ void FarEditorSet::openSpellingMenu()
 
       selected = choice;
       const int action = actions[choice].message;
-      const bool toggleItem =
-          action == mSpellEnable || action == mSpellLive || action == mSpellStringLiterals;
+      const bool toggleItem = action == mSpellPlainText || action == mSpellEnable || action == mSpellLive ||
+          action == mSpellStringLiterals;
       if (toggleItem) {
         if (menu[choice].Flags & MIF_DISABLE) {
+          if (breakCode >= 0) {
+            continue;
+          }
+          return;
+        }
+        if (action == mSpellPlainText) {
+          const bool enabled = !editor->getSpellAsPlainText();
+          const auto section = spellFileSection(getCurrentFilePath());
+          if (!section.empty() &&
+              !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
+            editor->showSpellMessage(mSpellHistorySaveFailed);
+            return;
+          }
+          editor->setSpellAsPlainText(enabled);
+          Info.EditorControl(ECTL_REDRAW, nullptr);
           if (breakCode >= 0) {
             continue;
           }
@@ -396,18 +411,6 @@ void FarEditorSet::openSpellingMenu()
             editor->correctSpelling();
           }
           return;
-        case mSpellPlainText: {
-          const bool enabled = !editor->getSpellAsPlainText();
-          const auto section = spellFileSection(getCurrentFilePath());
-          if (!section.empty() &&
-              !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
-            editor->showSpellMessage(mSpellHistorySaveFailed);
-            return;
-          }
-          editor->setSpellAsPlainText(enabled);
-          Info.EditorControl(ECTL_REDRAW, nullptr);
-          return;
-        }
         case mSpellLanguage:
           chooseSpellLanguage(*editor, true);
           return;

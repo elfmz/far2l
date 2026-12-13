@@ -281,6 +281,10 @@ class SMBDirectoryEnumer : public IDirectoryEnumer
 	std::vector<char> _buf;
 	char *_entry = nullptr;
 	int _remain = 0;
+#ifdef HAVE_SMBC_READDIRPLUS2
+	bool _use_readdirplus = false;
+	bool _readdirplus_started = false;
+#endif
 
 public:
 	SMBDirectoryEnumer(std::shared_ptr<ProtocolSMB> protocol, const std::string &rooted_path)
@@ -296,6 +300,10 @@ public:
 			throw ProtocolError("Directory open error", _rooted_path.c_str(), errno);
 		}
 
+#ifdef HAVE_SMBC_READDIRPLUS2
+		// Server/workgroup browsing has no file metadata list.
+		_use_readdirplus = !IsRootedPathServerOnly(_rooted_path);
+#endif
 		if (_rooted_path.empty() || _rooted_path[_rooted_path.size() - 1] != '/') {
 			_rooted_path+= '/';
 		}
@@ -316,6 +324,39 @@ public:
 		owner.clear();
 		group.clear();
 		file_info = FileInformation();
+#ifdef HAVE_SMBC_READDIRPLUS2
+		while (_use_readdirplus) {
+			struct stat st = {};
+			errno = 0;
+			const auto *entry = smbc_readdirplus2(_dir, &st);
+			if (!entry) {
+				const int err = errno;
+				if (!_readdirplus_started) {
+					// Some listings do not provide extended entries.
+					// No entry has been consumed; use the original API.
+					_use_readdirplus = false;
+					break;
+				}
+				if (err != 0)
+					throw ProtocolError("Directory enum error", err);
+				return false;
+			}
+			_readdirplus_started = true;
+			if (!FILENAME_ENUMERABLE(entry->name))
+				continue;
+
+			name = entry->name;
+			file_info.access_time = st.st_atim;
+			file_info.modification_time = st.st_mtim;
+			file_info.status_change_time = st.st_ctim;
+			file_info.size = st.st_size;
+			// Preserve the mode normalization of the legacy enumerator.
+			file_info.mode = (S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode))
+				? (S_IFDIR | DEFAULT_ACCESS_MODE_DIRECTORY)
+				: (S_IFREG | DEFAULT_ACCESS_MODE_FILE);
+			return true;
+		}
+#endif
 		for (;;) {
 			if (_remain > 0 && _entry != nullptr) {
 				struct smbc_dirent *de = (struct smbc_dirent *)_entry;

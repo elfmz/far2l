@@ -69,14 +69,14 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
 
 }
 
-bool FarEditor::spellFilePathChanged(const std::wstring& path)
+void FarEditor::setSpellFileOptions(std::optional<std::wstring> path, std::string language, bool plainText)
 {
-  if (spellFilePath == path) {
-    return false;
+  if (spellFilePath != path) {
+    previousSpellCursor = {};
   }
-  spellFilePath = path;
-  previousSpellCursor = {};
-  return true;
+  spellFilePath = std::move(path);
+  setSpellLanguageOverride(std::move(language));
+  setSpellAsPlainText(plainText);
 }
 
 bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
@@ -90,7 +90,7 @@ bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
   return value->compare(spellcheckTextYes) == 0;
 }
 
-bool FarEditor::spanSpellable(const LineRegion& span) const
+FarEditor::SpellSpan FarEditor::classifySpellSpan(const LineRegion& span) const
 {
   const auto* region = span.region;
   const Region* decider = region;
@@ -98,21 +98,19 @@ bool FarEditor::spanSpellable(const LineRegion& span) const
     decider = decider->getParent();
   }
   if (decider != nullptr) {
-    if (decider->getSpellcheck() == Region::Spellcheck::Yes) {
-      return true;
-    }
     // The option lifts only the "no" of def:String itself, not of its more specific parts.
-    return checkStringLiterals && decider == stringRegion;
+    return decider->getSpellcheck() == Region::Spellcheck::Yes || (checkStringLiterals && decider == stringRegion)
+        ? SpellSpan::Prose : SpellSpan::Boundary;
   }
 
   const bool gap = region == nullptr || (textRegion != nullptr && region->hasParent(textRegion));
-  return gap && schemeSpellcheckText(span.scheme);
+  return gap && schemeSpellcheckText(span.scheme) ? SpellSpan::Prose : SpellSpan::Skip;
 }
 
 std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
                                                      bool fullPlainLine)
 {
-  if (line.empty()) {
+  if (line.empty() || (!spellAsPlainText && regions == nullptr)) {
     return {};
   }
   const int lineLength = static_cast<int>(line.size());
@@ -123,10 +121,10 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
     return words;
   }
 
-  std::vector<unsigned char> prose(length);
   // An explicit spellcheck="no" (a recognized escape, a string edge) is a hard word boundary.
   // Anything else keeps the original glue checks for the real neighboring character.
-  std::vector<unsigned char> hard(length);
+  std::vector<SpellSpan> spans(length, SpellSpan::Skip);
+  std::vector<int> hashOpeners;
   for (auto span = regions; span; span = span->next) {
     if (span->special) {
       continue;
@@ -136,38 +134,36 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
     if (start == end) {
       continue;
     }
-    const bool check = spanSpellable(*span);
+    const auto kind = classifySpellSpan(*span);
     // A new comment span can include its opening '#'. The first span may be a continuation.
-    const bool hashOpener = span != regions && check && line[start] == L'#' && !prose[start] &&
-        span->region != nullptr && commentRegion != nullptr && span->region->hasParent(commentRegion);
-    std::fill(prose.begin() + start, prose.begin() + end, static_cast<unsigned char>(check));
-    const bool explicitNo = span->region != nullptr && span->region->spellcheckDecision() == Region::Spellcheck::No;
-    std::fill(hard.begin() + start, hard.begin() + end, static_cast<unsigned char>(!check && explicitNo));
-    if (hashOpener) {
-      prose[start] = 0;
-      hard[start] = 1;
+    if (span != regions && kind == SpellSpan::Prose && line[start] == L'#' && spans[start] != SpellSpan::Prose &&
+        span->region != nullptr && commentRegion != nullptr && span->region->hasParent(commentRegion)) {
+      hashOpeners.push_back(start);
     }
+    std::fill(spans.begin() + start, spans.begin() + end, kind);
+  }
+  for (const int start : hashOpeners) {
+    spans[start] = SpellSpan::Boundary;
   }
 
   const auto boundary = [&](size_t index) -> std::optional<wchar_t> {
-    if (index >= line.size() || hard[index]) {
+    if (index >= spans.size() || spans[index] == SpellSpan::Boundary) {
       return std::nullopt;
     }
     return line[index];
   };
 
-  for (size_t start = 0; start < prose.size();) {
-    start = std::find(prose.begin() + start, prose.end(), 1) - prose.begin();
-    if (start == prose.size()) {
-      break;
-    }
-    const size_t end = std::find(prose.begin() + start, prose.end(), 0) - prose.begin();
+  auto first = std::find(spans.begin(), spans.end(), SpellSpan::Prose);
+  while (first != spans.end()) {
+    const auto last = std::find_if(first, spans.end(), [](SpellSpan kind) { return kind != SpellSpan::Prose; });
+    const size_t start = first - spans.begin();
+    const size_t end = last - spans.begin();
     // At the scan limit the run keeps its tail, so the lookahead still sees the real text.
-    const bool toLineEnd = end == prose.size();
+    const bool toLineEnd = last == spans.end();
     const auto run = toLineEnd ? line.substr(start) : line.substr(start, end - start);
     appendSpellWords(words, run, end - start, start, start > 0 ? boundary(start - 1) : std::nullopt,
                      toLineEnd ? std::nullopt : boundary(end));
-    start = end;
+    first = std::find(last, spans.end(), SpellSpan::Prose);
   }
   return words;
 }
@@ -178,6 +174,7 @@ std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const Lin
   const auto words = eligibleSpellWords(line, regions);
   const auto* cursorWord = cursor ? wordAtCaret(words, cursor->pos) : nullptr;
   std::vector<SpellWord> typos;
+  std::vector<SpellWord> parts;
   for (const auto& word : words) {
     const auto token = line.substr(word.start, word.end - word.start);
     if (cursor != nullptr && &word == cursorWord) {
@@ -204,7 +201,7 @@ std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const Lin
         continue;
       }
     }
-    std::vector<SpellWord> parts;
+    parts.clear();
     splitSpellWord(parts, line, word);
     // A word the dictionary knows as a whole (PostgreSQL) is not split into camelCase parts.
     if (parts.empty() || spellChecker.check(token) <= 0) {

@@ -7,6 +7,7 @@
 #include "pcolorer.h"
 #include "SpellChecker.h"
 #include <chrono>
+#include <optional>
 
 struct color
 {
@@ -134,7 +135,8 @@ class FarEditor : public LineSource
   void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
   bool getSpellAsPlainText() const { return spellAsPlainText; }
   void setSpellAsPlainText(bool enabled) { spellAsPlainText = enabled; }
-  bool spellFilePathChanged(const std::wstring& path);
+  bool hasSpellFileOptions(const std::wstring& path) const { return spellFilePath == path; }
+  void setSpellFileOptions(std::optional<std::wstring> path, std::string language = {}, bool plainText = false);
   void correctSpelling();
 
   /** Invalidates current syntax highlighting
@@ -158,7 +160,7 @@ class FarEditor : public LineSource
   SpellChecker& spellChecker;
   const bool& checkStringLiterals;
   const std::string& defaultSpellLanguage;
-  std::wstring spellFilePath;
+  std::optional<std::wstring> spellFilePath;
   std::string spellLanguageOverride;
   bool spellAsPlainText = false;
   bool spellcheckTextByDefault = false;
@@ -220,8 +222,9 @@ class FarEditor : public LineSource
   void showOutliner(Outliner* outliner);
   void addFARColor(int lno, int s, int e, const color& col, bool add_style = true,
                    bool spellUnderline = false) const;
+  enum class SpellSpan : unsigned char { Skip, Prose, Boundary };
   bool schemeSpellcheckText(const Scheme* scheme) const;
-  bool spanSpellable(const LineRegion& span) const;
+  SpellSpan classifySpellSpan(const LineRegion& span) const;
   std::vector<SpellWord> eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
                                             bool fullPlainLine = false);
   std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions,

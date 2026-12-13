@@ -96,7 +96,7 @@ enum {
   mSpellUseDefault,
   mSpellPartialStatus,
   mSpellUnavailableLabel,
-  mSpellSettingsSaveFailed,
+  mSettingsSaveFailed,
   mSpellEditorOnly,
   mSpellStringLiterals,
   mSpellPlainText,

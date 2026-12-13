@@ -203,7 +203,7 @@ class FarEditorSet
   bool toggleSpellingSetting(FarEditor& editor, bool& option, const char* key);
   void chooseSpellLanguage(FarEditor& editor, const std::wstring* path);
   void configureSpellExclusions(FarEditor& editor);
-  void syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
+  bool syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
   bool isSpellingExcluded(const std::wstring& path);
   bool shouldUnderlineSpelling(FarEditor& editor);
   void setSpellExcludeMask(std::wstring mask);
@@ -211,18 +211,14 @@ class FarEditorSet
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
   void ApplySettingsToEditors();
-  /** writes the default settings in the registry*/
-  void SetDefaultSettings() const;
-  void SaveSettings() const;
+  bool SaveSettings(bool createOnly = false) const;
 
   /** Kills all currently opened editors*/
   void dropAllEditors(bool clean);
   /** kill the current editor*/
   void dropCurrentEditor(bool clean);
   /** Disables all plugin processing*/
-  void disableColorer();
-  /** Enables plugin processing*/
-  void enableColorer(bool fromEditor);
+  void disableColorer(bool saveSetting = true);
 
   bool useExtendedColors =false;
 

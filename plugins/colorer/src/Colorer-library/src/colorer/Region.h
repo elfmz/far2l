@@ -63,20 +63,6 @@ class Region
   /** Explicit spell-check hint on this region. <code>Inherit</code> when the attribute is absent. */
   [[nodiscard]] Spellcheck getSpellcheck() const { return spellcheck; }
 
-  /** First explicit spell-check hint on this region or its parents. */
-  [[nodiscard]] Spellcheck spellcheckDecision() const
-  {
-    for (auto elem = this; elem != nullptr; elem = elem->getParent()) {
-      if (elem->spellcheck != Spellcheck::Inherit) {
-        return elem->spellcheck;
-      }
-    }
-    return Spellcheck::Inherit;
-  }
-
-  /** Human-text hint: an explicit <code>yes</code> on this region or an ancestor. */
-  [[nodiscard]] bool spellcheckable() const { return spellcheckDecision() == Spellcheck::Yes; }
-
   /**
     Basic constructor.
     Used only by HrcLibrary.

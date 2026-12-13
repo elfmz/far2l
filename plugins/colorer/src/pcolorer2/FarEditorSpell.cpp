@@ -266,8 +266,8 @@ void FarEditor::correctSpelling()
   if (result > 0) {
     std::vector<SpellWord> parts;
     splitSpellWord(parts, line, *word);
-    // The caret sits on a part that is never checked, such as the HTTP of HTTPSpeling.
-    const auto* part = wordAtCaret(parts, editor.CurPos);
+    // Inside the token the caret must sit on a part that is actually checked.
+    const auto* part = partAtCaret(parts, editor.CurPos, word->end);
     if (part == nullptr) {
       const auto context = cursorContext(line, editor.CurPos);
       showSpellMessage(mSpellNoWord, context.c_str());

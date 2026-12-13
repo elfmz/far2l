@@ -18,6 +18,9 @@ void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, siz
                       std::optional<wchar_t> rightContext = std::nullopt);
 /** Splits a word into camelCase parts worth checking; short all-caps and one-letter parts are dropped. */
 void splitSpellWord(std::vector<SpellWord>& parts, std::wstring_view line, SpellWord word);
+/** Part under the caret. Inside the token only a part that contains the caret counts.
+    The part that ends at the caret counts only when the caret is at the token end. */
+const SpellWord* partAtCaret(const std::vector<SpellWord>& parts, int caret, int tokenEnd);
 
 class SpellChecker
 {

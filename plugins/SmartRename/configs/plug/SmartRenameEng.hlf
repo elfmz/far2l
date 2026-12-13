@@ -1,0 +1,66 @@
+.Language=English,English
+.PluginContents=Rename files with macros
+
+@Contents
+$ #Rename files with macros#
+    The plugin renames files using a name template with macros.
+It processes the selected files of the active panel; if nothing is
+selected, only the file under the cursor is renamed.
+    Plugin version: 2.0.
+
+#Macros#
+    #[N]#   old file name without extension
+    #[E]#   old file extension without the dot
+    #[C]#   sequential number: start number + file position in the list;
+            the "Number width" field pads the number with leading zeros (width 3: 5 -> 005)
+    #[RN]#   regex substitution on the name without extension (details below)
+
+    Macros can be combined with any text and used several times.
+Lowercase #[n]#, #[e]#, #[c]# work as well.
+    Examples:
+    #photo_[C].[E]#      img001.jpg, img002.jpg -> photo_1.jpg, photo_2.jpg
+    #[N]_copy.[E]#       report.pdf -> report_copy.pdf
+    #[C].[E]#            a.txt, b.txt -> 100.txt, 101.txt (start number 100)
+    #[C].[E]#            a.txt, b.txt -> 007.txt, 008.txt (number 7, number width 3)
+
+#The [RN] regex macro#
+    The #[RN's/pattern/replacement/flags']# macro applies a regular expression
+to the file name without extension ([N]) and inserts the substitution result.
+The extension is appended separately via #[E]#.
+
+    #pattern#      regular expression (ECMAScript syntax)
+    #replacement#  replacement string; $1, $2 — capture groups, $& — whole match
+    #flags#        i — case-insensitive, g — all matches (otherwise first only)
+
+    The delimiter is the character after s (usually /); inside the pattern and
+replacement it can be escaped: \/. If there is no match, the name is unchanged.
+An invalid regular expression produces an error message.
+
+    Examples:
+    #[RN's/IMG_(\d+)/photo_$1/'].[E]#   IMG_001.jpg -> photo_001.jpg
+    #[RN's/\s+/_/g'].[E]#               my file.txt -> my_file.txt
+    #[RN's/^/prefix_/'].[E]#            doc.txt -> prefix_doc.txt
+    #[RN's/abc/xyz/i'].[E]#             ABC.txt -> xyz.txt
+
+#How to use#
+    1. Select files in the panel (or place the cursor on a file).
+    2. Press #F11# and choose "Rename files...".
+    3. Enter the new name template, e.g. #photo_[C].[E]#.
+    4. Set the start number for the #[C]# macro and the "Number width" —
+       the minimum digit count (the number is padded with leading zeros).
+    5. The "Preview" button shows an "old name → new name" list for all
+       files without renaming; close it to return to the template.
+    6. Press "Rename" (Enter). Esc cancels.
+
+    The template, the start number and the number width are remembered between runs.
+The template field has a history (Up/Down arrows).
+
+#Notes#
+    - Existing files are never overwritten: if the new name is already
+      taken, the file is skipped and counted as an error.
+    - Directories are renamed as well; ".." and "." are skipped.
+    - The new name must not contain "/" and must not be empty.
+    - The plugin works only with a file panel.
+    - File names are split at the last dot: archive.tar.gz gives
+      [N]=archive.tar, [E]=gz; a leading dot is not an extension
+      (.bashrc gives [N]=.bashrc, [E]=empty).

@@ -613,6 +613,16 @@ else()
         " COMPONENT system)
 endif()
 
+if (NOT DEFINED SMARTRENAME OR SMARTRENAME)
+    message(STATUS "SMARTRENAME plugin enabled")
+    add_subdirectory (plugins/SmartRename)
+else()
+    message(STATUS "${ColorRed}SMARTRENAME plugin disabled due to SMARTRENAME=${SMARTRENAME}${ColorNormal}")
+    install(CODE "
+        execute_process(COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_INSTALL_PREFIX}/lib/far2l/Plugins/SmartRename/plug/SmartRename.far-plug-wide)
+        " COMPONENT system)
+endif()
+
 if (NOT DEFINED MEMO OR MEMO)
     message(STATUS "MEMO plugin enabled")
     add_subdirectory (plugins/memo)

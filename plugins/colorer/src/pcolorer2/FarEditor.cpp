@@ -675,7 +675,6 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   else {
     preview.reset();
   }
-  for (int lno = ei.TopScreenLine; lno < visibleEnd; lno++) {
 
   const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
   SpellCursor spellCursor;
@@ -683,11 +682,10 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   for (int lno = ei.TopScreenLine; lno < endLine; lno++) {
     LineRegion* l1 = nullptr;
 
-    if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
     if (preview) {
       l1 = preview->editor.getLineRegions(lno - preview->first);
     }
-    else if (drawSyntax || drawPairs) {
+    else if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
       l1 = baseEditor->getLineRegions(lno);
     }
 

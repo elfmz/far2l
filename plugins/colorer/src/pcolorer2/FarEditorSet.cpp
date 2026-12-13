@@ -365,8 +365,9 @@ void FarEditorSet::openSpellingMenu()
     while (true) {
       const auto path = getCurrentFilePath();
       const bool excluded = isSpellingExcluded(path);
-      const bool canCorrect = Opt.spellingEnabled && !excluded;
-      const DWORD fileFlags = excluded || !syncSpellFileOptions(*editor, path) ? MIF_DISABLE : MIF_NONE;
+      const bool fileOptionsReady = !excluded && syncSpellFileOptions(*editor, path);
+      const bool canCorrect = Opt.spellingEnabled && fileOptionsReady;
+      const DWORD fileFlags = fileOptionsReady ? MIF_NONE : MIF_DISABLE;
       const bool plainText = editor->hasSpellFileOptions(path) && editor->getSpellAsPlainText();
       const struct {
         int message;
@@ -393,9 +394,10 @@ void FarEditorSet::openSpellingMenu()
         menu[i].Text = GetMsg(actions[i].message);
       }
 
+      const auto* status = excluded || canCorrect ? spellingMenuStatus(*editor, excluded) : nullptr;
       int breakCode = -1;
       const int choice = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE | FMENU_USEEXT,
-                                   GetMsg(mSpellTitle), spellingMenuStatus(*editor, excluded), L"spellcheck",
+                                   GetMsg(mSpellTitle), status, L"spellcheck",
                                    breakKeys, &breakCode, reinterpret_cast<const FarMenuItem*>(menu.data()),
                                    menu.size());
       if (choice < 0 || static_cast<size_t>(choice) >= menu.size()) {
@@ -1569,11 +1571,7 @@ bool FarEditorSet::shouldUnderlineSpelling(FarEditor& editor)
     return false;
   }
   const auto path = getCurrentFilePath();
-  if (isSpellingExcluded(path)) {
-    return false;
-  }
-  syncSpellFileOptions(editor, path);
-  return true;
+  return !isSpellingExcluded(path) && syncSpellFileOptions(editor, path);
 }
 
 void FarEditorSet::setSpellExcludeMask(std::wstring mask)

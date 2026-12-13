@@ -144,6 +144,20 @@ void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, siz
   }
 }
 
+const SpellWord* partAtCaret(const std::vector<SpellWord>& parts, int caret, int tokenEnd)
+{
+  const SpellWord* ending = nullptr;
+  for (const auto& part : parts) {
+    if (part.start <= caret && caret < part.end) {
+      return &part;
+    }
+    if (caret == tokenEnd && part.end == caret) {
+      ending = &part;
+    }
+  }
+  return ending;
+}
+
 void splitSpellWord(std::vector<SpellWord>& parts, std::wstring_view line, SpellWord word)
 {
   const auto start = static_cast<size_t>(word.start);

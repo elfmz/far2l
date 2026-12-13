@@ -382,7 +382,7 @@
       <region name="ES5FutureReservedWord"       parent="ES5ReservedWord"       description="ECMAScript 5.1 Future Reserved Words" />
       <region name="ES3FutureReservedWord"       parent="ES5FutureReservedWord" description="ECMAScript 3.0 Future Reserved Words" />
       <region name="ES5StrictFutureReservedWord" parent="ES5FutureReservedWord" description="ECMAScript 5.1 Future Reserved Words (strict mode only)" />
-      <region name="RegExp" parent="def:String" spell="no" description="Regular expression literal" />
+      <region name="RegExp" parent="def:String" spellcheck="no" description="Regular expression literal" />
 
       <scheme name="jsKeywords">
           <keywords region="ES5ReservedWord" worddiv="%worddiv;">

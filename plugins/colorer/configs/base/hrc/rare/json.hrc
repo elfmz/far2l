@@ -20,7 +20,7 @@
     <import type="def"/>
 
     <region name="Key" parent="def:Keyword" description="JSON object key"/>
-    <region name="RegExp" parent="def:String" spell="no" description="Regular expression literal"/>
+    <region name="RegExp" parent="def:String" spellcheck="no" description="Regular expression literal"/>
 
     <scheme name="jsonCommentInternal">
     </scheme>

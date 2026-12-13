@@ -4,8 +4,8 @@
 
 namespace
 {
-const UnicodeString spellTextParam("spell-text");
-const UnicodeString spellTextYes("yes");
+const UnicodeString spellcheckTextParam("spellcheck-text");
+const UnicodeString spellcheckTextYes("yes");
 
 // Adjacent camelCase parts share a boundary: prefer the part holding the character under
 // the caret, then the word that ends at the caret.
@@ -69,26 +69,26 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
 
 }
 
-bool FarEditor::schemeSpellsText(const Scheme* scheme) const
+bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
 {
   // Top-level spans carry no scheme, so they belong to the editor's file type.
   const auto* type = scheme != nullptr ? scheme->getFileType() : getFileType();
-  const auto* value = type != nullptr ? type->getParamValue(spellTextParam) : nullptr;
+  const auto* value = type != nullptr ? type->getParamValue(spellcheckTextParam) : nullptr;
   if (value == nullptr) {
-    return spellTextByDefault;
+    return spellcheckTextByDefault;
   }
-  return value->compare(spellTextYes) == 0;
+  return value->compare(spellcheckTextYes) == 0;
 }
 
 bool FarEditor::spanSpellable(const LineRegion& span) const
 {
   const auto* region = span.region;
   const Region* decider = region;
-  while (decider != nullptr && decider->getSpell() == Region::Spell::Inherit) {
+  while (decider != nullptr && decider->getSpellcheck() == Region::Spellcheck::Inherit) {
     decider = decider->getParent();
   }
   if (decider != nullptr) {
-    if (decider->getSpell() == Region::Spell::Yes) {
+    if (decider->getSpellcheck() == Region::Spellcheck::Yes) {
       return true;
     }
     // The option lifts only the "no" of def:String itself, not of its more specific parts.
@@ -96,7 +96,7 @@ bool FarEditor::spanSpellable(const LineRegion& span) const
   }
 
   const bool gap = region == nullptr || (textRegion != nullptr && region->hasParent(textRegion));
-  return gap && schemeSpellsText(span.scheme);
+  return gap && schemeSpellcheckText(span.scheme);
 }
 
 std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
@@ -114,7 +114,7 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
   }
 
   std::vector<unsigned char> prose(length);
-  // An explicit spell="no" (a recognized escape, a string edge) is a hard word boundary.
+  // An explicit spellcheck="no" (a recognized escape, a string edge) is a hard word boundary.
   // Anything else keeps the original glue checks for the real neighboring character.
   std::vector<unsigned char> hard(length);
   for (auto span = regions; span; span = span->next) {
@@ -128,7 +128,7 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
     }
     const bool check = spanSpellable(*span);
     std::fill(prose.begin() + start, prose.begin() + end, static_cast<unsigned char>(check));
-    const bool explicitNo = span->region != nullptr && span->region->spellDecision() == Region::Spell::No;
+    const bool explicitNo = span->region != nullptr && span->region->spellcheckDecision() == Region::Spellcheck::No;
     std::fill(hard.begin() + start, hard.begin() + end, static_cast<unsigned char>(!check && explicitNo));
   }
 
@@ -266,8 +266,8 @@ void FarEditor::correctSpelling()
   if (result > 0) {
     std::vector<SpellWord> parts;
     splitSpellWord(parts, line, *word);
-    // The caret sits on a part that is never checked, such as the HTTP of HTTPSpeling.
-    const auto* part = wordAtCaret(parts, editor.CurPos);
+    // Inside the token the caret must sit on a part that is actually checked.
+    const auto* part = partAtCaret(parts, editor.CurPos, word->end);
     if (part == nullptr) {
       const auto context = cursorContext(line, editor.CurPos);
       showSpellMessage(mSpellNoWord, context.c_str());

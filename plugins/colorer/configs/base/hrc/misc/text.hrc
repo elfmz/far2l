@@ -11,9 +11,9 @@
 
       <import type="def"/>
 
-      <region name="Section" parent="def:Outlined" spell="yes"/>
-      <region name="Word" parent="def:Syntax" spell="yes"/>
-      <region name="String" parent="def:String" spell="yes"/>
+      <region name="Section" parent="def:Outlined" spellcheck="yes"/>
+      <region name="Word" parent="def:Syntax" spellcheck="yes"/>
+      <region name="String" parent="def:String" spellcheck="yes"/>
 
       <scheme name="LabelScheme">
          <keywords region="Label">

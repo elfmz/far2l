@@ -282,7 +282,7 @@ void FarEditorSet::openSpellingMenu()
       editor = addCurrentEditor();
     }
 
-    const bool excluded = isSpellingExcluded();
+    bool excluded = isSpellingExcluded();
     const auto prepareSpelling = [&] {
       if (excluded) {
         editor->spellingStatus(true);
@@ -296,6 +296,7 @@ void FarEditorSet::openSpellingMenu()
     int selected = -1;
 
     while (true) {
+      excluded = isSpellingExcluded();
       const bool canCorrect = Opt.spellingEnabled && !excluded;
       const DWORD fileFlags = excluded ? MIF_DISABLE : MIF_NONE;
       const struct {
@@ -353,10 +354,25 @@ void FarEditorSet::openSpellingMenu()
 
       selected = choice;
       const int action = actions[choice].message;
-      const bool toggleItem =
-          action == mSpellEnable || action == mSpellLive || action == mSpellStringLiterals;
+      const bool toggleItem = action == mSpellPlainText || action == mSpellEnable || action == mSpellLive ||
+          action == mSpellStringLiterals;
       if (toggleItem) {
         if (menu[choice].Flags & MIF_DISABLE) {
+          if (breakCode >= 0) {
+            continue;
+          }
+          return;
+        }
+        if (action == mSpellPlainText) {
+          const bool enabled = !editor->getSpellAsPlainText();
+          const auto section = spellFileSection(getCurrentFilePath());
+          if (!section.empty() &&
+              !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
+            editor->showSpellMessage(mSpellHistorySaveFailed);
+            return;
+          }
+          editor->setSpellAsPlainText(enabled);
+          Info.EditorControl(ECTL_REDRAW, nullptr);
           if (breakCode >= 0) {
             continue;
           }
@@ -396,27 +412,15 @@ void FarEditorSet::openSpellingMenu()
             editor->correctSpelling();
           }
           return;
-        case mSpellPlainText: {
-          const bool enabled = !editor->getSpellAsPlainText();
-          const auto section = spellFileSection(getCurrentFilePath());
-          if (!section.empty() &&
-              !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
-            editor->showSpellMessage(mSpellHistorySaveFailed);
-            return;
-          }
-          editor->setSpellAsPlainText(enabled);
-          Info.EditorControl(ECTL_REDRAW, nullptr);
-          return;
-        }
         case mSpellLanguage:
           chooseSpellLanguage(*editor, true);
-          return;
+          continue;
         case mSpellDefaultLanguage:
           chooseSpellLanguage(*editor, false);
-          return;
+          continue;
         case mSpellExcludeMask:
           configureSpellExclusions();
-          return;
+          continue;
         default:
           return;
       }

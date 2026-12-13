@@ -20,13 +20,13 @@
 
       <import type="def"/>
 
-      <region name="Formula" parent="Insertion" spell="no"/>
+      <region name="Formula" parent="Insertion" spellcheck="no"/>
       <region name="Comment" parent="Comment"/>
       <region name="Symb" parent="Symbol"/>
       <region name="Word" parent="Keyword"/>
       <region name="Numb" parent="Number"/>
-      <region name="Bracket" spell="yes"/>
-      <region name="Verbatim" spell="no"/>
+      <region name="Bracket" spellcheck="yes"/>
+      <region name="Verbatim" spellcheck="no"/>
       <region name="LargeBracket" parent="Label"/>
 
 
@@ -109,14 +109,14 @@
          <block  start="/\\begin\{comment\}/" end="/\\end\{comment\}/" scheme="Comment"
                  region="Comment" region00="PairStart" region10="PairEnd"/>
          
-         <block start="/(\\begin\s*\{)(verbatim)(\})/" end="/(\\end\s*\{)(verbatim)(\})/x" scheme="def:Comment" region="Verbatim"
+         <block start="/(\\begin\s*\{)(verbatim)(\})/" end="/(\\end\s*\{)(verbatim)(\})/x" scheme="def:empty" region="Verbatim"
                 region00="PairStart" region10="PairEnd"
                 region01="Word" region11="Word"
                 region02="LargeBracket" region12="LargeBracket"
                 region03="Word" region13="Word"/>
 
          <block start="/((\\(begin)\s*\{(lstlisting)\}))/" end="/(\\(end)\s*\{(lstlisting)\})/x"
-                scheme="def:Comment" region="BooleanConstant"
+                scheme="def:empty" region="BooleanConstant"
                 region01="PairStart" region10="PairEnd"
                 region02="Word" region03="Word" region04="Label"
                 region05="Text"

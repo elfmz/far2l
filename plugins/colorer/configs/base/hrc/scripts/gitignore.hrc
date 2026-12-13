@@ -20,7 +20,7 @@
     <import type="def"/>
 
     <region name="Comment" parent="def:Comment"/>
-    <region name="CommentMark" parent="def:CommentEdge" spellcheck="no"/>
+    <region name="CommentMark" parent="Comment" spellcheck="no"/>
     <region name="Negation" parent="def:Keyword"/>
     <region name="Pattern" parent="def:String" spellcheck="no"/>
     <region name="Wildcard" parent="def:Symbol"/>

@@ -107,8 +107,8 @@ public:
 
 		_prefixed = PathHasParentPrefix(arg0);
 
+		// Leave commands without a path prefix to the shell.
 		if (!direct && !_prefixed) {
-			fprintf(stderr, "ExecClassifier('%s', %d) - nor direct nor rooted\n", cmd, direct);
 			return;
 		}
 

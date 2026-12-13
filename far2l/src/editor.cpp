@@ -6561,7 +6561,7 @@ void Editor::GoToPosition()
 
 void Editor::GetRowCol(const wchar_t *_argv, int *row, int *col)
 {
-	int x = 0xffff, y;
+	int x = 0xffff;
 	int l;
 	wchar_t *argvx = 0;
 	int LeftPos = CurLine->GetCellCurPos() + 1;
@@ -6582,7 +6582,7 @@ void Editor::GetRowCol(const wchar_t *_argv, int *row, int *col)
 		x = _wtoi(argvx);
 	}
 
-	y = _wtoi(argv);
+	int64_t y = _wtoi(argv);
 
 	// + переход на проценты
 	if (wcschr(argv, L'%'))
@@ -6600,17 +6600,12 @@ void Editor::GetRowCol(const wchar_t *_argv, int *row, int *col)
 
 	strArg.ReleaseBuffer();
 	// теперь загоним результат назад
-	*row = y;
+	*row = y > 0 ? static_cast<int>(std::min<int64_t>(y, NumLastLine) - 1) : NumLine;
 
 	if (x != 0xffff)
 		*col = x;
 	else
 		*col = LeftPos;
-
-	(*row)--;
-
-	if (*row < 0)			// если ввели ",Col"
-		*row = NumLine;		// то переходим на текущую строку и колонку
 
 	(*col)--;
 

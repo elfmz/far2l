@@ -1,5 +1,6 @@
 #include "FarEditor.h"
 #include <algorithm>
+#include <string_view>
 #include <vector>
 
 const UnicodeString DShowCross("show-cross");
@@ -52,18 +53,22 @@ void FarEditor::endJob(size_t lno)
   ret_str.reset();
 }
 
+bool FarEditor::readEditorLine(EditorGetString& line) const
+{
+  if (!info->EditorControl(ECTL_GETSTRING, &line)) {
+    return false;
+  }
+  if (maxLineLength > 0) {
+    line.StringLength = std::min(line.StringLength, maxLineLength);
+  }
+  return true;
+}
+
 UnicodeString* FarEditor::getLine(size_t lno)
 {
   EditorGetString es {(int) lno};
-
-  int len = 0;
-  if (info->EditorControl(ECTL_GETSTRING, &es)) {
-    len = es.StringLength;
-    if (len > maxLineLength && maxLineLength > 0) {
-      len = maxLineLength;
-    }
-    ret_str = std::make_unique<UnicodeString>((char*) es.StringText, len * sizeof(wchar_t),
-                                              Encodings::ENC_UTF32);
+  if (readEditorLine(es)) {
+    ret_str = std::make_unique<UnicodeString>(es.StringText, es.StringLength);
     return ret_str.get();
   }
   return nullptr;
@@ -86,6 +91,7 @@ void FarEditor::setFileType(FileType* ftype)
 
 void FarEditor::reloadTypeSettings()
 {
+  preview.reset();
   FileType* ftype = baseEditor->getFileType();
   auto& hrcParser = parserFactory->getHrcLibrary();
   UnicodeString ds("default");
@@ -95,7 +101,7 @@ void FarEditor::reloadTypeSettings()
     throw Exception("No 'default' file type found");
   }
 
-  int backparse = def->getParamValueInt(DBackparse, 2000);
+  backparse = def->getParamValueInt(DBackparse, 2000);
   maxLineLength = def->getParamValueInt(DMaxLen, 0);
   newfore = def->getParamValueHex(DDefFore, -1);
   newback = def->getParamValueHex(DDefBack, -1);
@@ -227,6 +233,8 @@ void FarEditor::setTrueMod(bool true_mod)
 void FarEditor::setRegionMapper(RegionMapper* rs)
 {
   baseEditor->setRegionMapper(rs);
+  regionMapper = rs;
+  preview.reset();
   rdBackground = StyledRegion::cast(baseEditor->rd_def_Text);
   horzCrossColor = convert(StyledRegion::cast(baseEditor->rd_def_HorzCross));
   vertCrossColor = convert(StyledRegion::cast(baseEditor->rd_def_VertCross));
@@ -561,6 +569,45 @@ bool FarEditor::progressParse(int msBudget)
   return true;
 }
 
+void FarEditor::prepareSyntaxPreview(int top, int end, bool changed)
+{
+  constexpr int context = 200;
+  const int start = std::max(0, top - context);
+  if (!preview || start < preview->first || start - preview->first > context) {
+    // Leave room for more upward scrolling when extending an overlapping window.
+    const int first = preview && top >= preview->first && start < preview->first
+        ? std::max(0, start - context / 2) : start;
+    preview = std::make_unique<SyntaxPreview>(parserFactory, first);
+    preview->editor.setFileType(baseEditor->getFileType());
+    preview->editor.setRegionMapper(regionMapper);
+  }
+
+  auto& lines = preview->lines;
+  const int count = end - preview->first;
+  // A change event can include edits away from the cursor. Find the first
+  // changed line before reusing the parser's multiline state.
+  int i = changed ? 0 : static_cast<int>(lines.size());
+  for (; i < count; ++i) {
+    EditorGetString line {preview->first + i};
+    if (!readEditorLine(line)) {
+      break;
+    }
+    std::wstring_view text(line.StringText, line.StringLength);
+    if (i == static_cast<int>(lines.size())) {
+      lines.emplace_back(text);
+    }
+    else if (lines[i] != text) {
+      preview->editor.modifyEvent(i);
+      lines[i] = text;
+    }
+  }
+  if (i < static_cast<int>(lines.size())) {
+    lines.resize(i);
+    preview->editor.modifyEvent(i);
+  }
+  preview->editor.lineCountEvent(static_cast<int>(lines.size()));
+  preview->editor.visibleTextEvent(top - preview->first, end - top);
+}
 
 int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 {
@@ -620,6 +667,15 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
     }
   };
+  const int visibleEnd = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
+  if (drawSyntax && ei.TopScreenLine < visibleEnd && backparse > 0 &&
+      ei.TopScreenLine - baseEditor->getInvalidLine() > backparse) {
+    prepareSyntaxPreview(ei.TopScreenLine, visibleEnd, param == EEREDRAW_CHANGE);
+  }
+  else {
+    preview.reset();
+  }
+  for (int lno = ei.TopScreenLine; lno < visibleEnd; lno++) {
 
   const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
   SpellCursor spellCursor;
@@ -628,6 +684,10 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     LineRegion* l1 = nullptr;
 
     if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
+    if (preview) {
+      l1 = preview->editor.getLineRegions(lno - preview->first);
+    }
+    else if (drawSyntax || drawPairs) {
       l1 = baseEditor->getLineRegions(lno);
     }
 
@@ -726,7 +786,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
 
           paint(l1->start, lend, col);
 
-          if (lno == ei.CurLine && (l1->start <= ei.CurPos) && (ei.CurPos <= lend)) {
+          if (!preview && lno == ei.CurLine && l1->start <= ei.CurPos && ei.CurPos <= lend) {
             cursorRegion = std::make_unique<LineRegion>(*l1);
           }
 
@@ -786,9 +846,10 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   previousSpellCursor = std::move(spellCursor);
 
   /// pair brackets
+  // Pair matching and region selection rely on the full-document parse.
   PairMatch* pm = nullptr;
 
-  if (drawPairs) {
+  if (drawPairs && !preview) {
     pm = baseEditor->searchLocalPair(ei.CurLine, ei.CurPos);
   }
 

@@ -6,6 +6,31 @@ namespace
 {
 const UnicodeString spellcheckTextParam("spellcheck-text");
 const UnicodeString spellcheckTextYes("yes");
+const UnicodeString underscoreStart("markdown:UnderscoreStart");
+const UnicodeString emphasisEnd("markdown:EmphasisMark");
+const UnicodeString strongEmphasisEnd("markdown:StrongEmphasisMark");
+
+bool hasClosingUnderscores(const BaseEditor& editor, const LineRegion* span, int lineNumber)
+{
+  int depth = 0;
+  while (span != nullptr) {
+    for (; span != nullptr; span = span->next) {
+      if (span->region == nullptr) {
+        continue;
+      }
+      const auto& name = span->region->getName();
+      if (name.equals(&underscoreStart)) {
+        ++depth;
+      }
+      else if ((name.equals(&emphasisEnd) || name.equals(&strongEmphasisEnd)) && --depth == 0) {
+        // A paragraph can also end the block without a closing delimiter.
+        return span->start < span->end;
+      }
+    }
+    span = editor.getCachedLineRegions(++lineNumber);
+  }
+  return false;
+}
 
 // Adjacent camelCase parts share a boundary: prefer the part holding the character under
 // the caret, then the word that ends at the caret.
@@ -107,8 +132,8 @@ FarEditor::SpellSpan FarEditor::classifySpellSpan(const LineRegion& span) const
   return gap && schemeSpellcheckText(span.scheme) ? SpellSpan::Prose : SpellSpan::Skip;
 }
 
-std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
-                                                     bool fullPlainLine)
+std::vector<SpellWord> FarEditor::eligibleSpellWords(int lineNumber, std::wstring_view line,
+                                                     const LineRegion* regions, bool fullPlainLine)
 {
   if (line.empty() || (!spellAsPlainText && regions == nullptr)) {
     return {};
@@ -124,25 +149,31 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
   // An explicit spellcheck="no" (a recognized escape, a string edge) is a hard word boundary.
   // Anything else keeps the original glue checks for the real neighboring character.
   std::vector<SpellSpan> spans(length, SpellSpan::Skip);
-  std::vector<int> hashOpeners;
+  std::vector<int> boundaries;
   for (auto span = regions; span; span = span->next) {
-    if (span->special) {
-      continue;
-    }
     const int start = std::clamp(span->start, 0, length);
     const int end = span->end == -1 ? length : std::clamp(span->end, start, length);
     if (start == end) {
+      continue;
+    }
+    if (span->special) {
+      if (line[start] == L'_' && span->region != nullptr && span->region->getName().equals(&underscoreStart) &&
+          hasClosingUnderscores(*baseEditor, span, lineNumber)) {
+        for (int pos = start; pos < end; ++pos) {
+          boundaries.push_back(pos);
+        }
+      }
       continue;
     }
     const auto kind = classifySpellSpan(*span);
     // A new comment span can include its opening '#'. The first span may be a continuation.
     if (span != regions && kind == SpellSpan::Prose && line[start] == L'#' && spans[start] != SpellSpan::Prose &&
         span->region != nullptr && commentRegion != nullptr && span->region->hasParent(commentRegion)) {
-      hashOpeners.push_back(start);
+      boundaries.push_back(start);
     }
     std::fill(spans.begin() + start, spans.begin() + end, kind);
   }
-  for (const int start : hashOpeners) {
+  for (const int start : boundaries) {
     spans[start] = SpellSpan::Boundary;
   }
 
@@ -168,10 +199,10 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
   return words;
 }
 
-std::vector<SpellWord> FarEditor::misspellings(std::wstring_view line, const LineRegion* regions,
+std::vector<SpellWord> FarEditor::misspellings(int lineNumber, std::wstring_view line, const LineRegion* regions,
                                                SpellCursor* cursor, bool textChanged)
 {
-  const auto words = eligibleSpellWords(line, regions);
+  const auto words = eligibleSpellWords(lineNumber, line, regions);
   const auto* cursorWord = cursor ? wordAtCaret(words, cursor->pos) : nullptr;
   std::vector<SpellWord> typos;
   std::vector<SpellWord> parts;
@@ -267,8 +298,13 @@ void FarEditor::correctSpelling()
   }
 
   std::wstring line(source.StringText, source.StringLength);
-  const auto* regions = spellAsPlainText ? nullptr : baseEditor->getLineRegions(editor.CurLine);
-  const auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
+  const LineRegion* regions = nullptr;
+  if (!spellAsPlainText) {
+    baseEditor->visibleTextEvent(editor.TopScreenLine, editor.WindowSizeY + 1);
+    baseEditor->lineCountEvent(editor.TotalLines);
+    regions = baseEditor->getLineRegions(editor.CurLine);
+  }
+  const auto words = eligibleSpellWords(editor.CurLine, line, regions, /*fullPlainLine=*/true);
   const auto* word = wordAtCaret(words, editor.CurPos);
   if (word == nullptr) {
     const auto context = cursorContext(line, editor.CurPos);

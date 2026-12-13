@@ -573,7 +573,10 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   WindowSizeX = ei.WindowSizeX;
   WindowSizeY = ei.WindowSizeY;
 
-  baseEditor->visibleTextEvent(ei.TopScreenLine, WindowSizeY);
+  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
+  // Spelling can need the closing delimiter just below the last visible line.
+  const int spellLookAhead = showSpelling && !spellAsPlainText ? 1 : 0;
+  baseEditor->visibleTextEvent(ei.TopScreenLine, WindowSizeY + spellLookAhead);
 
   baseEditor->lineCountEvent(ei.TotalLines);
 
@@ -608,7 +611,6 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     throw Exception("HRD Background region 'def:Text' not found");
   }
 
-  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
   SpellCursor spellCursor;
   for (int lno = ei.TopScreenLine; lno < ei.TopScreenLine + WindowSizeY; lno++) {
     if (lno >= ei.TotalLines) {
@@ -636,7 +638,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
       if (llen > 0) {
         const std::wstring_view text(egs.StringText, llen);
-        typos = misspellings(text, l1, atCursor ? &spellCursor : nullptr, param == EEREDRAW_CHANGE);
+        typos = misspellings(lno, text, l1, atCursor ? &spellCursor : nullptr, param == EEREDRAW_CHANGE);
       }
     }
     const auto paintSpelling = [&](int start, int end, const color& col) {

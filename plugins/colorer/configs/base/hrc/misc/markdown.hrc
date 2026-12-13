@@ -95,6 +95,7 @@ Contributors:
 
 <region name="start" parent="def:PairStart"/>
 <region name="end" parent="def:PairEnd"/>
+<region name="UnderscoreStart" parent="start"/>
 
 <entity name="i3" value="^ {,3}"/>
 <entity name="i7" value="^(?: {,7}|\t)"/>
@@ -130,10 +131,6 @@ Contributors:
 <entity name="Blank" value="^\s*$"/>
 <entity name="LEnd" value="^(?:%Top;|\s*%List2;|{,3}%Fence;|%i3;%Quote;)?="/>
 <entity name="PEnd" value="^(?:%Top;| {,3}:\s+\S|{,3}%Fence;|%i3;%Quote;)?="/>
-<!-- Capture the opening delimiter for spelling only when it has a matching close on this line. -->
-<entity name="UnderscoreContent" value="[^\s_](?:.*?[^\s_])?\p{Underscores}(?:$|\W)"/>
-<entity name="EmUnderscore" value="(?:(?:(?{Underscores}_)%UnderscoreContent;)?=(?{EmphasisMark}_)|_)"/>
-<entity name="StrongUnderscore" value="(?:(?:(?{Underscores}_{2,3})%UnderscoreContent;)?=(?{StrongEmphasisMark}\p{Underscores})|_{2,3})"/>
 
 <scheme name="Escape">
   <regexp match="/(?{Escape}\\([\!\&quot;\#\$\%\&amp;\'\(\)\*\+\,\-\.\/\:\;\&lt;\=\&gt;\?\@\[\\\]\^\_\`\{\|\}\~]|$))/"/>
@@ -313,7 +310,7 @@ Contributors:
   start="/(?{start}\*)[^\s*]?=/" end="/[^\s*]?#1(?{end}\*)|%LEnd;/"/>
 
   <block scheme="StrongSpan" region="EmText" region10="EmphasisMark"
-  start="/(?:^|\s?#1)(?{start}%EmUnderscore;)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%LEnd;/"/>
+  start="/(?:^|\s?#1)(?{UnderscoreStart}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -323,7 +320,7 @@ Contributors:
   start="/(?{start}\*)[^\s*]?=/" end="/[^\s*]?#1(?{end}\*)|%PEnd;/"/>
 
   <block scheme="PStrongSpan" region="EmText" region10="EmphasisMark"
-  start="/(?:^|\s?#1)(?{start}%EmUnderscore;)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%PEnd;/"/>
+  start="/(?:^|\s?#1)(?{UnderscoreStart}_)[^\s_]?=/" end="/[^\s_]?#1(?{end}_)(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -333,7 +330,7 @@ Contributors:
   start="/(?{start}\*{2,3})[^\s*]?=/" end="/[^\s*]?#1(?{end}\y{start})|%LEnd;/"/>
 
   <block scheme="EmSpan" region="StrongText" region10="StrongEmphasisMark"
-  start="/(?:^|\s?#1)(?{start}%StrongUnderscore;)[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%LEnd;/"/>
+  start="/(?:^|\s?#1)(?{UnderscoreStart}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{UnderscoreStart})(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -343,7 +340,7 @@ Contributors:
   start="/(?{start}\*{2,3})[^\s*]?=/" end="/[^\s*]?#1(?{end}\y{start})|%PEnd;/"/>
 
   <block scheme="PEmSpan" region="StrongText" region10="StrongEmphasisMark"
-  start="/(?:^|\s?#1)(?{start}%StrongUnderscore;)[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{start})(?:$|\W?=)|%PEnd;/"/>
+  start="/(?:^|\s?#1)(?{UnderscoreStart}_{2,3})[^\s_]?=/" end="/[^\s_]?#1(?{end}\y{UnderscoreStart})(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>

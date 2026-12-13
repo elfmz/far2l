@@ -225,9 +225,9 @@ class FarEditor : public LineSource
   enum class SpellSpan : unsigned char { Skip, Prose, Boundary };
   bool schemeSpellcheckText(const Scheme* scheme) const;
   SpellSpan classifySpellSpan(const LineRegion& span) const;
-  std::vector<SpellWord> eligibleSpellWords(int lineNumber, std::wstring_view line, const LineRegion* regions,
+  std::vector<SpellWord> eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
                                             bool fullPlainLine = false);
-  std::vector<SpellWord> misspellings(int lineNumber, std::wstring_view line, const LineRegion* regions,
+  std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions,
                                       SpellCursor* cursor, bool textChanged);
   const wchar_t* GetMsg(int msg) const;
 };

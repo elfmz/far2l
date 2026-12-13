@@ -99,3 +99,4 @@
 "&8 Spelling exclusions..."
 "Filename masks to skip (leave empty to clear):"
 "Spell checking - Spelling exclusions"
+"Could not save settings. Repair the broken symbolic link and try again."

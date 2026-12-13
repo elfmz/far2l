@@ -573,10 +573,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   WindowSizeX = ei.WindowSizeX;
   WindowSizeY = ei.WindowSizeY;
 
-  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
-  // Spelling can need the closing delimiter just below the last visible line.
-  const int spellLookAhead = showSpelling && !spellAsPlainText ? 1 : 0;
-  baseEditor->visibleTextEvent(ei.TopScreenLine, WindowSizeY + spellLookAhead);
+  baseEditor->visibleTextEvent(ei.TopScreenLine, WindowSizeY);
 
   baseEditor->lineCountEvent(ei.TotalLines);
 
@@ -611,12 +608,23 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     throw Exception("HRD Background region 'def:Text' not found");
   }
 
-  SpellCursor spellCursor;
-  for (int lno = ei.TopScreenLine; lno < ei.TopScreenLine + WindowSizeY; lno++) {
-    if (lno >= ei.TotalLines) {
-      break;
+  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
+  const auto paintSpelling = [&](int lno, int start, int end, const color& col, const std::vector<SpellWord>& typos) {
+    auto typo = std::lower_bound(typos.begin(), typos.end(), start,
+                                [](const SpellWord& word, int pos) { return word.end <= pos; });
+    for (; typo != typos.end() && typo->start < end; ++typo) {
+      const int from = std::max(start, typo->start);
+      const int to = std::min(end, typo->end);
+      if (from < to) {
+        addFARColor(lno, from, to, col, true, true);
+      }
     }
+  };
 
+  const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + WindowSizeY);
+  SpellCursor spellCursor;
+  std::vector<std::vector<SpellWord>> visibleTypos;
+  for (int lno = ei.TopScreenLine; lno < endLine; lno++) {
     LineRegion* l1 = nullptr;
 
     if (drawSyntax || drawPairs || (showSpelling && !spellAsPlainText)) {
@@ -638,30 +646,19 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
       if (llen > 0) {
         const std::wstring_view text(egs.StringText, llen);
-        typos = misspellings(lno, text, l1, atCursor ? &spellCursor : nullptr, param == EEREDRAW_CHANGE);
+        typos = misspellings(text, l1, atCursor ? &spellCursor : nullptr, param == EEREDRAW_CHANGE);
       }
     }
-    const auto paintSpelling = [&](int start, int end, const color& col) {
-      auto typo = std::lower_bound(typos.begin(), typos.end(), start,
-                                  [](const SpellWord& word, int pos) { return word.end <= pos; });
-      for (; typo != typos.end() && typo->start < end; ++typo) {
-        const int from = std::max(start, typo->start);
-        const int to = std::min(end, typo->end);
-        if (from < to) {
-          addFARColor(lno, from, to, col, true, true);
-        }
-      }
-    };
     const auto paint = [&](int start, int end, const color& col) {
       // Word wrap uses the original color span to fill the rest of a wrapped row.
       addFARColor(lno, start, end, col);
-      paintSpelling(start, end, col);
+      paintSpelling(lno, start, end, col, typos);
     };
 
     const int visibleEnd = ei.LeftPos + ei.WindowSizeX;
     const auto background = lno == ei.CurLine && showHorizontalCross ? horzCrossColor : convert(nullptr);
     addFARColor(lno, 0, visibleEnd, background);
-    paintSpelling(0, llen, background);
+    paintSpelling(lno, 0, llen, background, typos);
 
     if (showVerticalCross) {
       auto col = vertCrossColor;
@@ -779,6 +776,12 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
       paint(ecp_cl.DestPos, ecp_cl.DestPos + 1, vertCrossColor);
     }
+    if (drawPairs && !typos.empty()) {
+      if (visibleTypos.empty()) {
+        visibleTypos.resize(endLine - ei.TopScreenLine);
+      }
+      visibleTypos[lno - ei.TopScreenLine] = std::move(typos);
+    }
   }
 
   previousSpellCursor = std::move(spellCursor);
@@ -791,6 +794,15 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
   }
 
   if (pm != nullptr) {
+    const auto paintPair = [&](int lno, int start, int end, const color& col) {
+      if (lno < ei.TopScreenLine || lno >= endLine) {
+        return;
+      }
+      addFARColor(lno, start, end, col);
+      if (!visibleTypos.empty()) {
+        paintSpelling(lno, start, end, col, visibleTypos[lno - ei.TopScreenLine]);
+      }
+    };
     color col = convert(pm->start->styled());
 
     if (showHorizontalCross) {
@@ -813,7 +825,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
     }
     //
-    addFARColor(ei.CurLine, pm->start->start, pm->start->end, col);
+    paintPair(pm->sline, pm->start->start, pm->start->end, col);
 
     // TODO
     if (showVerticalCross && !showHorizontalCross && pm->start->start <= ei.CurPos &&
@@ -840,7 +852,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
       }
 
       col.concolor |= 0x10000;
-      addFARColor(pm->sline, ei.CurPos, ei.CurPos + 1, col);
+      paintPair(pm->sline, ei.CurPos, ei.CurPos + 1, col);
     }
     //
     if (pm->eline != -1) {
@@ -867,7 +879,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
         }
       }
       //
-      addFARColor(pm->eline, pm->end->start, pm->end->end, col);
+      paintPair(pm->eline, pm->end->start, pm->end->end, col);
       ecp.StringNumber = pm->eline;
       ecp.SrcPos = ecp.DestPos;
       info->EditorControl(ECTL_TABTOREAL, &ecp);
@@ -895,7 +907,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
         }
 
         col.concolor |= 0x10000;
-        addFARColor(pm->eline, ecp.DestPos, ecp.DestPos + 1, col);
+        paintPair(pm->eline, ecp.DestPos, ecp.DestPos + 1, col);
       }
     }
 

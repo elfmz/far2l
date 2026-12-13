@@ -102,6 +102,21 @@ std::string keyFileTarget(const std::string& path)
   return resolved ? resolved.get() : path;
 }
 
+int settingsSaveError(const std::string& path)
+{
+  struct stat entry {};
+  if (lstat(path.c_str(), &entry) == 0 && S_ISLNK(entry.st_mode) &&
+      stat(path.c_str(), &entry) == -1 && (errno == ENOENT || errno == ENOTDIR)) {
+    return mSettingsDanglingLink;
+  }
+  return mSettingsSaveFailed;
+}
+
+void showSpellSaveError(const FarEditor& editor, const std::string& path)
+{
+  editor.showSpellMessage(settingsSaveError(path), MB2Wide(path.c_str()).c_str());
+}
+
 struct KeyFileSnapshot {
   struct stat version {};
   bool exists = false;
@@ -131,7 +146,14 @@ template<class Update>
 bool updateKeyFile(const std::string& path, Update update, bool createOnly = false)
 {
   const auto target = keyFileTarget(path);
-  FDScope lock((target + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  const auto slash = target.rfind('/');
+  const auto directory = slash == std::string::npos ? std::string() : target.substr(0, slash + 1);
+  constexpr int lockFlags = O_CREAT | O_RDWR | O_CLOEXEC;
+  FDScope lock((target + ".lock").c_str(), lockFlags, 0600);
+  // A resolved symlink target can already use the filesystem's full basename length.
+  if (!lock.Valid() && errno == ENAMETOOLONG) {
+    lock = open((directory + ".colorer-settings.lock").c_str(), lockFlags, 0600);
+  }
   if (!lock.Valid() || flock(lock, LOCK_EX | LOCK_NB) != 0) {
     return false;
   }
@@ -144,7 +166,7 @@ bool updateKeyFile(const std::string& path, Update update, bool createOnly = fal
   }
 
   // Any destructor retry can only modify the temporary file.
-  std::string staged = target + ".XXXXXX";
+  std::string staged = directory + ".colorer.XXXXXX";
   FDScope snapshot(mkstemp(staged.data()));
   if (!snapshot.Valid()) {
     return false;
@@ -492,7 +514,7 @@ bool FarEditorSet::togglePlainTextSpelling(FarEditor& editor, const std::wstring
   if (!section.empty() &&
       !saveKeyFileOption(spellHistoryIni, section, cSpellFilePlainText,
                          enabled ? std::optional<std::string>("1") : std::nullopt)) {
-    editor.showSpellMessage(mSettingsSaveFailed);
+    showSpellSaveError(editor, spellHistoryIni);
     return false;
   }
   editor.setSpellAsPlainText(enabled);
@@ -502,7 +524,7 @@ bool FarEditorSet::togglePlainTextSpelling(FarEditor& editor, const std::wstring
 bool FarEditorSet::toggleSpellingSetting(FarEditor& editor, bool& option, const char* key)
 {
   if (!saveKeyFileOption(settingsIni, cSectionName, key, option ? "0" : "1")) {
-    editor.showSpellMessage(mSettingsSaveFailed);
+    showSpellSaveError(editor, settingsIni);
     return false;
   }
   option = !option;
@@ -527,7 +549,7 @@ void FarEditorSet::configureSpellExclusions(FarEditor& editor)
           Info.EditorControl(ECTL_REDRAW, nullptr);
         }
         else {
-          editor.showSpellMessage(mSettingsSaveFailed);
+          showSpellSaveError(editor, settingsIni);
         }
       }
       return;
@@ -658,14 +680,14 @@ void FarEditorSet::chooseSpellLanguage(FarEditor& editor, const std::wstring* pa
       if (!section.empty() &&
           !saveKeyFileOption(spellHistoryIni, section, cSpellFileDictionaries,
                              language.empty() ? std::nullopt : std::optional(language))) {
-        editor.showSpellMessage(mSettingsSaveFailed);
+        showSpellSaveError(editor, spellHistoryIni);
         return;
       }
       editor.setSpellLanguageOverride(language);
     }
     else {
       if (!saveKeyFileOption(settingsIni, cSectionName, cRegSpellLanguage, language)) {
-        editor.showSpellMessage(mSettingsSaveFailed);
+        showSpellSaveError(editor, settingsIni);
         return;
       }
       Opt.spellLanguage = language;
@@ -1161,7 +1183,8 @@ void FarEditorSet::configure(bool fromEditor)
       Opt.rEnabled = fdi[IDX_ENABLED].Param.Selected || (!previous.rEnabled && k);
       if (!SaveSettings()) {
         Opt = previous;
-        const wchar_t* items[] = {GetMsg(mName), GetMsg(mSettingsSaveFailed)};
+        const auto path = MB2Wide(settingsIni.c_str());
+        const wchar_t* items[] = {GetMsg(mName), GetMsg(settingsSaveError(settingsIni)), path.c_str()};
         Info.Message(Info.ModuleNumber, FMSG_MB_OK, L"config", items, std::size(items), 0);
       }
       else if (previous.rEnabled && !Opt.rEnabled) {

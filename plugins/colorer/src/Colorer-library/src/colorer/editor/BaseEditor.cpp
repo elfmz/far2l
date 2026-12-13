@@ -359,15 +359,6 @@ LineRegion* BaseEditor::getLineRegions(int lno)
   return lrSupport->getLineRegions(lno);
 }
 
-const LineRegion* BaseEditor::getCachedLineRegions(int lno) const
-{
-  if (lno < 0 || lno >= invalidLine || lno >= lineCount ||
-      static_cast<size_t>(lno) >= lrSupport->getFirstLine() + regionCoverLines(wSize)) {
-    return nullptr;
-  }
-  return lrSupport->getLineRegions(lno);
-}
-
 void BaseEditor::modifyEvent(int topLine)
 {
   COLORER_LOG_DEBUG("[BaseEditor] modifyEvent: %", topLine);

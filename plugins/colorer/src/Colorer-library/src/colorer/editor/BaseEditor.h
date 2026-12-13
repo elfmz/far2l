@@ -175,9 +175,6 @@ class BaseEditor : public RegionHandler
    */
   LineRegion* getLineRegions(int lno);
 
-  /** Returns already parsed regions without moving or rebuilding the region window. */
-  const LineRegion* getCachedLineRegions(int lno) const;
-
   /**
    * Validates current state of the editor and runs parser, if needed.
    * This method can be called periodically in background thread

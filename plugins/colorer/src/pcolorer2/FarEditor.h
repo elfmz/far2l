@@ -6,6 +6,8 @@
 #include <colorer/handlers/StyledRegion.h>
 #include "pcolorer.h"
 #include <chrono>
+#include <string>
+#include <vector>
 
 struct color
 {
@@ -143,7 +145,25 @@ class FarEditor : public LineSource
 
   ParserFactory* parserFactory;
   std::unique_ptr<BaseEditor> baseEditor;
+  struct SyntaxPreview : LineSource
+  {
+    SyntaxPreview(ParserFactory* pf, int first) : first(first), editor(pf, this) {}
+    UnicodeString* getLine(size_t n) override
+    {
+      if (n >= lines.size()) return nullptr;
+      line = UnicodeString(lines[n].data(), static_cast<int>(lines[n].size()));
+      return &line;
+    }
 
+    int first;
+    std::vector<std::wstring> lines;
+    UnicodeString line;
+    BaseEditor editor;
+  };
+  std::unique_ptr<SyntaxPreview> preview;
+  RegionMapper* regionMapper = nullptr;
+
+  int backparse = 0;
   int maxLineLength = 0;
   bool fullBackground = true;
 
@@ -181,6 +201,8 @@ class FarEditor : public LineSource
   std::unique_ptr<Outliner> errorOutliner;
 
   bool progressParse(int msBudget);
+  bool readEditorLine(EditorGetString& line) const;
+  void prepareSyntaxPreview(int top, int end, bool changed);
   void reloadTypeSettings();
   EditorInfo getEditorInfo() const;
   color convert(const StyledRegion* rd) const;

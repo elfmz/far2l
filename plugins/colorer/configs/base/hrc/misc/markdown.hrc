@@ -172,7 +172,7 @@ Contributors:
 </scheme>
 
 <scheme name="Html">
-  <regexp match="/(?{LinkMark}&lt;)(?{LinkText}%URI;|%Email;)(?{LinkMark}&gt;)/"/>
+  <regexp match="/(?{LinkMark}&lt;)(?{LinkDest}%URI;|%Email;)(?{LinkMark}&gt;)/"/>
 
   <block scheme="def:Comment" region="def:Comment"
     start="/(?{start}&lt;!--)/" end="/(?{end}--&gt;)/"

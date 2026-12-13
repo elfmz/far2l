@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdlib>
 #include <iterator>
+#include <optional>
 #include "FarHrcSettings.h"
 #include "tools.h"
 
@@ -86,43 +88,77 @@ std::string spellFileSection(const std::wstring& path)
   return section;
 }
 
-bool saveSpellFileOption(const std::string& historyPath, const std::string& section,
-                         const std::string& name, const std::string& value)
+bool sameFileVersion(const struct stat& a, const struct stat& b)
 {
-  // KeyFileHelper replaces the history inode on save, so lock a stable sibling.
-  FDScope lock((historyPath + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
+      a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
+      a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
+
+bool saveKeyFileOption(const std::string& path, const std::string& section,
+                       const std::string& name, const std::optional<std::string>& value)
+{
+  // Keep KeyFileHelper's behavior of updating the destination of a symlink.
+  const std::unique_ptr<char, decltype(&free)> resolved(realpath(path.c_str(), nullptr), free);
+  const std::string target = resolved ? resolved.get() : path;
+  FDScope lock((target + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (!lock.Valid() || os_call_int(flock, static_cast<int>(lock), LOCK_EX) == -1) {
     return false;
   }
-  bool removedSection = false;
-  {
-    KeyFileHelper history(historyPath);
-    if (!history.IsLoaded()) {
-      struct stat entry {};
-      if (lstat(historyPath.c_str(), &entry) == 0 || errno != ENOENT) {
-        return false;
-      }
-    }
-    if (value.empty()) {
-      history.RemoveKey(section, name);
-      if (const auto* options = history.GetSectionValues(section); options && options->empty()) {
-        removedSection = history.RemoveSection(section);
-      }
-    }
-    else {
-      history.SetString(section, name, value);
-    }
-    if (history.Save()) {
-      return true;
-    }
-  }
 
-  // KeyFileHelper retries in its destructor. Check what reached disk before releasing the lock.
-  const KeyFileReadHelper saved(historyPath, section.c_str());
-  if (!saved.IsLoaded() || (removedSection && saved.HasSection(section))) {
+  struct stat original {};
+  const bool exists = lstat(target.c_str(), &original) == 0;
+  if (exists ? !S_ISREG(original.st_mode) : errno != ENOENT) {
     return false;
   }
-  return value.empty() ? !saved.HasKey(section, name) : saved.GetString(section, name) == value;
+
+  // Work on a complete snapshot. Any destructor retry can only modify the temporary file.
+  std::string staged = target + ".XXXXXX";
+  FDScope snapshot(mkstemp(staged.data()));
+  if (!snapshot.Valid()) {
+    return false;
+  }
+  UnlinkScope cleanup(staged);
+  if (exists) {
+    FDScope source(target.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    struct stat opened {};
+    if (!source.Valid() || fstat(source, &opened) != 0 || !sameFileVersion(original, opened)) {
+      return false;
+    }
+    std::string data(original.st_size, '\0');
+    if (ReadAll(source, data.data(), data.size()) != data.size() ||
+        WriteAll(snapshot, data.data(), data.size()) != data.size() ||
+        fchmod(snapshot, (original.st_mode | 0600) & 0777) != 0) {
+      return false;
+    }
+  }
+  snapshot.CheckedClose();
+  {
+    KeyFileHelper file(staged);
+    if (!file.IsLoaded()) {
+      return false;
+    }
+    if (value) {
+      file.SetString(section, name, *value);
+    }
+    else {
+      file.RemoveKey(section, name);
+      if (const auto* options = file.GetSectionValues(section); options && options->empty()) {
+        file.RemoveSection(section);
+      }
+    }
+    if (!file.Save(false)) {
+      return false;
+    }
+  }
+  struct stat current {};
+  const bool stillExists = lstat(target.c_str(), &current) == 0;
+  if ((exists ? (!stillExists || !sameFileVersion(original, current)) : (stillExists || errno != ENOENT)) ||
+      os_call_int(rename, staged.c_str(), target.c_str()) != 0) {
+    return false;
+  }
+  cleanup = "";
+  return true;
 }
 }
 
@@ -282,8 +318,7 @@ void FarEditorSet::openSpellingMenu()
       editor = addCurrentEditor();
     }
 
-    bool excluded = isSpellingExcluded();
-    const auto prepareSpelling = [&] {
+    const auto prepareSpelling = [editor](bool excluded) {
       if (excluded) {
         editor->spellingStatus(true);
         return true;
@@ -296,133 +331,96 @@ void FarEditorSet::openSpellingMenu()
     int selected = -1;
 
     while (true) {
-      excluded = isSpellingExcluded();
+      const auto path = getCurrentFilePath();
+      syncSpellFileOptions(*editor, path);
+      const bool excluded = isSpellingExcluded(path);
       const bool canCorrect = Opt.spellingEnabled && !excluded;
       const DWORD fileFlags = excluded ? MIF_DISABLE : MIF_NONE;
       const struct {
         int message;
         DWORD flags;
+        bool toggle = false;
       } actions[] = {
-          {mSpellCorrect, canCorrect ? MIF_SELECTED : MIF_DISABLE},
+          {mSpellCorrect, canCorrect ? MIF_NONE : MIF_DISABLE},
           {mSpellThisFileGroup, MIF_SEPARATOR},
-          {mSpellPlainText, fileFlags | checked(editor->getSpellAsPlainText())},
+          {mSpellPlainText, fileFlags | checked(editor->getSpellAsPlainText()), true},
           {mSpellLanguage, fileFlags},
           {mSpellAllFilesGroup, MIF_SEPARATOR},
-          {mSpellEnable, checked(Opt.spellingEnabled) | (canCorrect ? MIF_NONE : MIF_SELECTED)},
-          {mSpellLive, checked(Opt.liveSpelling) | (Opt.spellingEnabled ? MIF_NONE : MIF_DISABLE)},
-          {mSpellStringLiterals, checked(Opt.checkStringLiterals)},
+          {mSpellEnable, checked(Opt.spellingEnabled), true},
+          {mSpellLive, checked(Opt.liveSpelling) | (Opt.spellingEnabled ? MIF_NONE : MIF_DISABLE), true},
+          {mSpellStringLiterals, checked(Opt.checkStringLiterals), true},
           {mSpellDefaultLanguage, MIF_NONE},
           {mSpellExcludeMask, MIF_NONE},
       };
+      const int defaultAction = canCorrect ? mSpellCorrect : mSpellEnable;
+      const int selectedAction = selected >= 0 && !(actions[selected].flags & (MIF_DISABLE | MIF_SEPARATOR))
+          ? actions[selected].message : defaultAction;
       std::array<FarMenuItemEx, std::size(actions)> menu {};
       for (size_t i = 0; i < menu.size(); ++i) {
-        menu[i].Flags = actions[i].flags;
+        menu[i].Flags = actions[i].flags | (actions[i].message == selectedAction ? MIF_SELECTED : MIF_NONE);
         menu[i].Text = GetMsg(actions[i].message);
-      }
-      if (selected >= 0 && static_cast<size_t>(selected) < menu.size() &&
-          !(menu[selected].Flags & (MIF_DISABLE | MIF_SEPARATOR))) {
-        for (auto& item : menu) {
-          item.Flags &= ~MIF_SELECTED;
-        }
-        menu[selected].Flags |= MIF_SELECTED;
-      }
-
-      const wchar_t* spellStatus = excluded ? GetMsg(mSpellExcludedByMask) : nullptr;
-      if (canCorrect) {
-        switch (editor->spellingStatus()) {
-          case SpellChecker::Status::Ready:
-            if (!spellChecker.unavailableDictionaries().empty()) {
-              spellStatus = GetMsg(mSpellPartialStatus);
-            }
-            break;
-          case SpellChecker::Status::LibraryUnavailable:
-            spellStatus = GetMsg(mSpellLibraryStatus);
-            break;
-          case SpellChecker::Status::DictionaryUnavailable:
-            spellStatus = GetMsg(mSpellDictionaryStatus);
-            break;
-        }
       }
 
       int breakCode = -1;
       const int choice = Info.Menu(Info.ModuleNumber, -1, -1, 0, FMENU_WRAPMODE | FMENU_USEEXT,
-                                   GetMsg(mSpellTitle), spellStatus, L"spellcheck", breakKeys, &breakCode,
-                                   reinterpret_cast<const FarMenuItem*>(menu.data()), menu.size());
-      if (choice < 0) {
+                                   GetMsg(mSpellTitle), spellingMenuStatus(*editor, excluded), L"spellcheck",
+                                   breakKeys, &breakCode, reinterpret_cast<const FarMenuItem*>(menu.data()),
+                                   menu.size());
+      if (choice < 0 || static_cast<size_t>(choice) >= menu.size()) {
         return;
       }
 
       selected = choice;
-      const int action = actions[choice].message;
-      const bool toggleItem = action == mSpellPlainText || action == mSpellEnable || action == mSpellLive ||
-          action == mSpellStringLiterals;
-      if (toggleItem) {
-        if (menu[choice].Flags & MIF_DISABLE) {
-          if (breakCode >= 0) {
-            continue;
-          }
-          return;
-        }
-        if (action == mSpellPlainText) {
-          const bool enabled = !editor->getSpellAsPlainText();
-          const auto section = spellFileSection(getCurrentFilePath());
-          if (!section.empty() &&
-              !saveSpellFileOption(spellHistoryIni, section, cSpellFilePlainText, enabled ? "1" : "")) {
-            editor->showSpellMessage(mSpellHistorySaveFailed);
-            return;
-          }
-          editor->setSpellAsPlainText(enabled);
-          Info.EditorControl(ECTL_REDRAW, nullptr);
-          if (breakCode >= 0) {
-            continue;
-          }
-          return;
-        }
-        switch (action) {
-          case mSpellEnable:
-            Opt.spellingEnabled = !Opt.spellingEnabled;
-            break;
-          case mSpellLive:
-            if (!Opt.liveSpelling && !prepareSpelling()) {
-              return;
-            }
-            Opt.liveSpelling = !Opt.liveSpelling;
-            break;
-          case mSpellStringLiterals:
-            Opt.checkStringLiterals = !Opt.checkStringLiterals;
-            break;
-        }
-        SaveSettings();
-        if (action == mSpellEnable && Opt.spellingEnabled) {
-          prepareSpelling();
-        }
-        Info.EditorControl(ECTL_REDRAW, nullptr);
-        if (breakCode >= 0) {
+      if (path != getCurrentFilePath()) {
+        continue;
+      }
+      const bool keepOpen = breakCode >= 0;
+      const auto& action = actions[choice];
+      if ((action.flags & (MIF_DISABLE | MIF_SEPARATOR)) || (keepOpen && !action.toggle)) {
+        if (keepOpen) {
           continue;
         }
         return;
       }
-      if (breakCode >= 0) {
-        continue;
-      }
 
-      switch (action) {
+      bool changed;
+      switch (action.message) {
         case mSpellCorrect:
-          if (canCorrect) {
-            editor->correctSpelling();
-          }
+          editor->correctSpelling();
           return;
+        case mSpellPlainText:
+          changed = togglePlainTextSpelling(*editor, path);
+          break;
+        case mSpellEnable:
+          changed = toggleSpellingSetting(*editor, Opt.spellingEnabled, cRegSpellingEnabled);
+          if (changed && Opt.spellingEnabled) {
+            prepareSpelling(excluded);
+          }
+          break;
+        case mSpellLive:
+          changed = (Opt.liveSpelling || prepareSpelling(excluded)) &&
+              toggleSpellingSetting(*editor, Opt.liveSpelling, cRegLiveSpelling);
+          break;
+        case mSpellStringLiterals:
+          changed = toggleSpellingSetting(*editor, Opt.checkStringLiterals, cRegSpellStringLiterals);
+          break;
         case mSpellLanguage:
-          chooseSpellLanguage(*editor, true);
+          chooseSpellLanguage(*editor, &path);
           continue;
         case mSpellDefaultLanguage:
-          chooseSpellLanguage(*editor, false);
+          chooseSpellLanguage(*editor, nullptr);
           continue;
         case mSpellExcludeMask:
-          configureSpellExclusions();
+          configureSpellExclusions(*editor);
           continue;
         default:
           return;
+      }
+      if (changed) {
+        Info.EditorControl(ECTL_REDRAW, nullptr);
+      }
+      if (!keepOpen) {
+        return;
       }
     }
   } catch (Exception& e) {
@@ -434,7 +432,50 @@ void FarEditorSet::openSpellingMenu()
   }
 }
 
-void FarEditorSet::configureSpellExclusions()
+const wchar_t* FarEditorSet::spellingMenuStatus(const FarEditor& editor, bool excluded) const
+{
+  if (excluded) {
+    return GetMsg(mSpellExcludedByMask);
+  }
+  if (!Opt.spellingEnabled) {
+    return nullptr;
+  }
+  switch (editor.spellingStatus()) {
+    case SpellChecker::Status::Ready:
+      return spellChecker.unavailableDictionaries().empty() ? nullptr : GetMsg(mSpellPartialStatus);
+    case SpellChecker::Status::LibraryUnavailable:
+      return GetMsg(mSpellLibraryStatus);
+    case SpellChecker::Status::DictionaryUnavailable:
+      return GetMsg(mSpellDictionaryStatus);
+  }
+  return nullptr;
+}
+
+bool FarEditorSet::togglePlainTextSpelling(FarEditor& editor, const std::wstring& path)
+{
+  const bool enabled = !editor.getSpellAsPlainText();
+  const auto section = spellFileSection(path);
+  if (!section.empty() &&
+      !saveKeyFileOption(spellHistoryIni, section, cSpellFilePlainText,
+                         enabled ? std::optional<std::string>("1") : std::nullopt)) {
+    editor.showSpellMessage(mSpellSettingsSaveFailed);
+    return false;
+  }
+  editor.setSpellAsPlainText(enabled);
+  return true;
+}
+
+bool FarEditorSet::toggleSpellingSetting(FarEditor& editor, bool& option, const char* key)
+{
+  if (!saveKeyFileOption(settingsIni, cSectionName, key, option ? "0" : "1")) {
+    editor.showSpellMessage(mSpellSettingsSaveFailed);
+    return false;
+  }
+  option = !option;
+  return true;
+}
+
+void FarEditorSet::configureSpellExclusions(FarEditor& editor)
 {
   // InputBox has no plugin number, so qualify the help topic with the module path.
   const auto helpTopic = std::wstring(L"<") + Info.ModuleName + L">spellcheck??Exclusions";
@@ -447,17 +488,22 @@ void FarEditorSet::configureSpellExclusions()
     if (mask.empty() ||
         FSF.ProcessName(mask.c_str(), nullptr, 0, PN_CHECKMASK | PN_SHOWERRORMESSAGE)) {
       if (mask != Opt.spellExcludeMask) {
-        setSpellExcludeMask(std::move(mask));
-        SaveSettings();
-        Info.EditorControl(ECTL_REDRAW, nullptr);
+        if (saveKeyFileOption(settingsIni, cSectionName, cRegSpellExcludeMask, StrWide2MB(mask))) {
+          setSpellExcludeMask(std::move(mask));
+          Info.EditorControl(ECTL_REDRAW, nullptr);
+        }
+        else {
+          editor.showSpellMessage(mSpellSettingsSaveFailed);
+        }
       }
       return;
     }
   }
 }
 
-void FarEditorSet::chooseSpellLanguage(FarEditor& editor, bool forFile)
+void FarEditorSet::chooseSpellLanguage(FarEditor& editor, const std::wstring* path)
 {
+  const bool forFile = path != nullptr;
   const auto& current = forFile ? editor.getSpellLanguageOverride() : Opt.spellLanguage;
   const auto status = spellChecker.prepare(current.empty() ? Opt.spellLanguage : current, true);
   auto tags = spellChecker.listDictionaries();
@@ -571,17 +617,24 @@ void FarEditorSet::chooseSpellLanguage(FarEditor& editor, bool forFile)
   }
   if (language != current) {
     if (forFile) {
-      const auto section = spellFileSection(getCurrentFilePath());
+      if (*path != getCurrentFilePath()) {
+        return;
+      }
+      const auto section = spellFileSection(*path);
       if (!section.empty() &&
-          !saveSpellFileOption(spellHistoryIni, section, cSpellFileDictionaries, language)) {
-        editor.showSpellMessage(mSpellHistorySaveFailed);
+          !saveKeyFileOption(spellHistoryIni, section, cSpellFileDictionaries,
+                             language.empty() ? std::nullopt : std::optional(language))) {
+        editor.showSpellMessage(mSpellSettingsSaveFailed);
         return;
       }
       editor.setSpellLanguageOverride(language);
     }
     else {
+      if (!saveKeyFileOption(settingsIni, cSectionName, cRegSpellLanguage, language)) {
+        editor.showSpellMessage(mSpellSettingsSaveFailed);
+        return;
+      }
       Opt.spellLanguage = language;
-      SaveSettings();
     }
   }
   spellChecker.prepare(language.empty() ? Opt.spellLanguage : language, true);
@@ -1195,7 +1248,7 @@ int FarEditorSet::editorEvent(int Event, void* Param)
       case EE_REDRAW: {
         editor = getCurrentEditor();
         if (editor) {
-          return editor->editorEvent(Event, Param, shouldUnderlineSpelling());
+          return editor->editorEvent(Event, Param, shouldUnderlineSpelling(*editor));
         }
         else {
           return 0;
@@ -1204,7 +1257,7 @@ int FarEditorSet::editorEvent(int Event, void* Param)
       case EE_GOTFOCUS: {
         if (!getCurrentEditor()) {
           editor = addCurrentEditor();
-          return editor->editorEvent(EE_REDRAW, EEREDRAW_CHANGE, shouldUnderlineSpelling());
+          return editor->editorEvent(EE_REDRAW, EEREDRAW_CHANGE, shouldUnderlineSpelling(*editor));
         }
         return 0;
       }
@@ -1422,12 +1475,7 @@ FarEditor* FarEditorSet::addCurrentEditor()
                                Opt.spellLanguage);
   farEditorInstances.emplace(ei.EditorID, editor);
   const auto path = getCurrentFilePath();
-  const auto section = spellFileSection(path);
-  if (!section.empty()) {
-    KeyFileReadSection history(spellHistoryIni, section);
-    editor->setSpellLanguageOverride(history.GetString(cSpellFileDictionaries));
-    editor->setSpellAsPlainText(history.GetInt(cSpellFilePlainText) != 0);
-  }
+  syncSpellFileOptions(*editor, path);
   const UnicodeString fullName(path.c_str());
   const UnicodeString name(fullName, fullName.lastIndexOf('/') + 1);
   editor->chooseFileType(&name);
@@ -1460,23 +1508,42 @@ std::wstring FarEditorSet::getCurrentFilePath()
   return path;
 }
 
-bool FarEditorSet::isSpellingExcluded()
+void FarEditorSet::syncSpellFileOptions(FarEditor& editor, const std::wstring& path)
+{
+  if (!editor.spellFilePathChanged(path)) {
+    return;
+  }
+  if (path.empty()) {
+    editor.setSpellLanguageOverride({});
+    editor.setSpellAsPlainText(false);
+    return;
+  }
+  const KeyFileReadSection history(spellHistoryIni, spellFileSection(path));
+  editor.setSpellLanguageOverride(history.GetString(cSpellFileDictionaries));
+  editor.setSpellAsPlainText(history.GetInt(cSpellFilePlainText) != 0);
+}
+
+bool FarEditorSet::isSpellingExcluded(const std::wstring& path)
 {
   if (Opt.spellExcludeMask.empty()) {
     return false;
   }
-  auto path = getCurrentFilePath();
   if (path != lastSpellExcludePath) {
+    lastSpellExcludePath = path;
     lastSpellExcluded = !path.empty() &&
-        FSF.ProcessName(Opt.spellExcludeMask.c_str(), path.data(), 0, PN_CMPNAMELIST | PN_SKIPPATH) != 0;
-    lastSpellExcludePath = std::move(path);
+        FSF.ProcessName(Opt.spellExcludeMask.c_str(), lastSpellExcludePath.data(), 0, PN_CMPNAMELIST | PN_SKIPPATH) != 0;
   }
   return lastSpellExcluded;
 }
 
-bool FarEditorSet::shouldUnderlineSpelling()
+bool FarEditorSet::shouldUnderlineSpelling(FarEditor& editor)
 {
-  return Opt.spellingEnabled && Opt.liveSpelling && !isSpellingExcluded();
+  if (!Opt.spellingEnabled || !Opt.liveSpelling) {
+    return false;
+  }
+  const auto path = getCurrentFilePath();
+  syncSpellFileOptions(editor, path);
+  return !isSpellingExcluded(path);
 }
 
 void FarEditorSet::setSpellExcludeMask(std::wstring mask)

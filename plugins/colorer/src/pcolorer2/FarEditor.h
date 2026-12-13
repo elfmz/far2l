@@ -134,6 +134,7 @@ class FarEditor : public LineSource
   void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
   bool getSpellAsPlainText() const { return spellAsPlainText; }
   void setSpellAsPlainText(bool enabled) { spellAsPlainText = enabled; }
+  bool spellFilePathChanged(const std::wstring& path);
   void correctSpelling();
 
   /** Invalidates current syntax highlighting
@@ -157,10 +158,12 @@ class FarEditor : public LineSource
   SpellChecker& spellChecker;
   const bool& checkStringLiterals;
   const std::string& defaultSpellLanguage;
+  std::wstring spellFilePath;
   std::string spellLanguageOverride;
   bool spellAsPlainText = false;
   bool spellcheckTextByDefault = false;
   const Region* stringRegion = nullptr;
+  const Region* commentRegion = nullptr;
   const Region* textRegion = nullptr;
   struct SpellCursor {
     int line = -1;

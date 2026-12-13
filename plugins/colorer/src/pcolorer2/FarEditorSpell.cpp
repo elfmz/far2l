@@ -69,6 +69,16 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
 
 }
 
+bool FarEditor::spellFilePathChanged(const std::wstring& path)
+{
+  if (spellFilePath == path) {
+    return false;
+  }
+  spellFilePath = path;
+  previousSpellCursor = {};
+  return true;
+}
+
 bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
 {
   // Top-level spans carry no scheme, so they belong to the editor's file type.
@@ -127,9 +137,16 @@ std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, con
       continue;
     }
     const bool check = spanSpellable(*span);
+    // A new comment span can include its opening '#'. The first span may be a continuation.
+    const bool hashOpener = span != regions && check && line[start] == L'#' && !prose[start] &&
+        span->region != nullptr && commentRegion != nullptr && span->region->hasParent(commentRegion);
     std::fill(prose.begin() + start, prose.begin() + end, static_cast<unsigned char>(check));
     const bool explicitNo = span->region != nullptr && span->region->spellcheckDecision() == Region::Spellcheck::No;
     std::fill(hard.begin() + start, hard.begin() + end, static_cast<unsigned char>(!check && explicitNo));
+    if (hashOpener) {
+      prose[start] = 0;
+      hard[start] = 1;
+    }
   }
 
   const auto boundary = [&](size_t index) -> std::optional<wchar_t> {

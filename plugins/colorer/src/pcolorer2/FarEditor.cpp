@@ -35,9 +35,11 @@ FarEditor::FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& ch
   UnicodeString dse("def:Error");
   UnicodeString string("def:String");
   UnicodeString text("def:Text");
+  UnicodeString comment("def:Comment");
   baseEditor = std::make_unique<BaseEditor>(parserFactory, this);
   stringRegion = parserFactory->getHrcLibrary().getRegion(&string);
   textRegion = parserFactory->getHrcLibrary().getRegion(&text);
+  commentRegion = parserFactory->getHrcLibrary().getRegion(&comment);
   const Region* def_Outlined = parserFactory->getHrcLibrary().getRegion(&dso);
   const Region* def_Error = parserFactory->getHrcLibrary().getRegion(&dse);
   structOutliner = std::make_unique<Outliner>(baseEditor.get(), def_Outlined);

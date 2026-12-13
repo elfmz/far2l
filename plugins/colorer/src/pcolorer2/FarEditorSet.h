@@ -198,10 +198,14 @@ class FarEditorSet
 
   /** Shows dialog of file type selection */
   void chooseType();
-  void chooseSpellLanguage(FarEditor& editor, bool forFile);
-  void configureSpellExclusions();
-  bool isSpellingExcluded();
-  bool shouldUnderlineSpelling();
+  const wchar_t* spellingMenuStatus(const FarEditor& editor, bool excluded) const;
+  bool togglePlainTextSpelling(FarEditor& editor, const std::wstring& path);
+  bool toggleSpellingSetting(FarEditor& editor, bool& option, const char* key);
+  void chooseSpellLanguage(FarEditor& editor, const std::wstring* path);
+  void configureSpellExclusions(FarEditor& editor);
+  void syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
+  bool isSpellingExcluded(const std::wstring& path);
+  bool shouldUnderlineSpelling(FarEditor& editor);
   void setSpellExcludeMask(std::wstring mask);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);

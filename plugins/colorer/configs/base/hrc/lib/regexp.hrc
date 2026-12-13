@@ -43,6 +43,7 @@
 <region name="SpecQuote" description="Special quotes" parent="def:StringEdge"/>
 <region name="SpecArea" description="Special areas: (?i:), etc." parent="def:Keyword"/>
 <region name="InsertArea" description="Special areas: (?i:), etc." parent="def:Insertion"/>
+<region name="Comment" parent="def:Comment" spellcheck="no"/>
 
 
 <entity name='hex' value="[0-9a-fA-F]"/>
@@ -187,10 +188,10 @@
   region10="def:PairEnd" region11="Quote"
  />
  <block start="/(\s\s+|\x09)\#/" end="/$/"
-  scheme="def:Comment" region="def:Comment"
+  scheme="def:empty" region="Comment"
  />
  <block start="/(\()(\?\#)/" end="/(\))/"
-  scheme="def:Comment" region="def:Comment"
+  scheme="def:empty" region="Comment"
   region00="def:PairStart" region01="Quote" region02="SpecOperator"
   region10="def:PairEnd" region11="Quote"
  />

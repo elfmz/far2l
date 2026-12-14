@@ -86,16 +86,14 @@ void CheckForImportLegacyShortcuts()
 
 	close(open(new_path.c_str(), O_RDWR, 0600));
 
-	Bookmarks b;
-
 	for (int i = 0; ; ++i)
 	{
-		FARString Folder, PluginModule, PluginFile, PluginData;
-		if (LegacyShortcut_Get(i, &Folder, &PluginModule, &PluginFile, &PluginData))
+		Bookmark bookmark;
+		if (LegacyShortcut_Get(i, &bookmark.Path, &bookmark.Plugin, &bookmark.PluginFile, &bookmark.PluginData))
 		{
-			b.Set(i, &Folder, &PluginModule, &PluginFile, &PluginData);
+			Bookmarks::Add(i, bookmark);
 		}
-		else if (i >= 10)
+		else if (i >= BookmarkHotkeyCount)
 		{
 			break;
 		}

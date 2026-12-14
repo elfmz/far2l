@@ -185,7 +185,7 @@ private:
 	int ProcessInsPlainText(const wchar_t *Str);
 
 	int CheckCharMask(wchar_t Chr);
-	int ProcessInsPath(FarKey Key, int PrevSelStart = -1, int PrevSelEnd = 0);
+	int ProcessInsPath(FarKey Key, int PrevSelStart, int PrevSelEnd, bool WasMarkingBlock);
 
 	int RealPosToCell(int PrevLength, int PrevPos, int Pos, int *CorrectPos);
 	void SanitizeSelectionRange();

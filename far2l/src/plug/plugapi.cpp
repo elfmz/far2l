@@ -2228,6 +2228,25 @@ int WINAPI farGetPathRoot(const wchar_t *Path, wchar_t *Root, int DestSize)
 static int farPluginsControlSynched(HANDLE hHandle, int Command, int Param1, LONG_PTR Param2)
 {
 	switch (Command) {
+		case PCTL_CALLPLUGIN: {
+			const auto *call = reinterpret_cast<const FarPluginCall *>(Param2);
+			if (!CtrlObject || !FrameManager || FrameManager->ManagerIsDown() || !call || !call->ModuleName)
+				return FALSE;
+
+			auto &plugins = CtrlObject->Plugins;
+			for (int i = 0; i < plugins.GetPluginsCount(); ++i) {
+				Plugin *plugin = plugins.GetPlugin(i);
+				if (!plugin->IsPluginMB() && !StrCmpI(PointToName(plugin->GetModuleName()), call->ModuleName)) {
+					const HANDLE handle = plugin->OpenPlugin(OPEN_FROMPLUGIN, call->Item);
+					if (handle == PLUGIN_OPEN_HANDLED)
+						return TRUE;
+					if (handle != INVALID_HANDLE_VALUE)
+						plugin->ClosePlugin(handle);
+					return FALSE;
+				}
+			}
+			return FALSE;
+		}
 		case PCTL_CACHEFORGET:
 		case PCTL_LOADPLUGIN:
 		case PCTL_UNLOADPLUGIN:

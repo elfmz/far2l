@@ -11,6 +11,7 @@ namespace Transformer
 		Replace,
 		Message,
 		Viewer,
+		Image,
 	};
 
 	struct Transform

@@ -36,3 +36,5 @@
 "Command completed without standard output"
 "Transform"
 "file(s)"
+"The preview command must write a PNG image to standard output"
+"The ImageViewer plugin is unavailable"

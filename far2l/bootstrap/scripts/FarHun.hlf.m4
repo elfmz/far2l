@@ -2620,6 +2620,12 @@ a funkcióbillentyűsort
 a vágólapra másolja.
     #Ctrl-U#             Leveszi a keresés találatáról a kiemelést.
 
+    #[Shift-]Tab, Enter# Select previous/next link
+    or #mouse click#     (for URLs starting with https:, http: or mailto:)
+                       in visible part of document (by #[Shift-]Tab#) and open
+                       selected link in system default browser (by #Enter#)
+                       (see checkbox "Enable URL links" in ~Viewer settings~@ViewerSettings@)
+
     Lásd még a ~nézőke makróinak~@KeyMacroViewerList@ listáját.
 
     Megjegyzések:
@@ -2850,6 +2856,7 @@ kurzorpozícióba
    #Ctrl-Shift-0...9#        0-tól 9-ig könyvjelzőt tesz az aktuális
 kurzorpozícióba
    #BalCtrl-0...9#           A 0...9-es könyvjelzőre ugrik
+   #Ctrl-Enter#              Follow link (for URLs starting with https:, http: or mailto:) under cursor in system default browser
    #Shift-Enter#             Beszúrja az aktív panelről az aktuális
 fájlnevet a kurzorpozícióba
    #Ctrl-Shift-Enter#        Beszúrja a passzív panelről az aktuális

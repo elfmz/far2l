@@ -2918,7 +2918,13 @@ $ #Програма перегляду: клавіші керування#
  #Ctrl-U# Скинути виділення, отримане в результаті
  пошуку.
 
-також список ~макроклавіш~@KeyMacroViewerList@, доступних у програмі перегляду.
+    #[Shift-]Tab, Enter# Select previous/next link
+    or #mouse click#     (for URLs starting with https:, http: or mailto:)
+                       in visible part of document (by #[Shift-]Tab#) and open
+                       selected link in system default browser (by #Enter#)
+                       (see checkbox "Enable URL links" in ~Viewer settings~@ViewerSettings@)
+
+ також список ~макроклавіш~@KeyMacroViewerList@, доступних у програмі перегляду.
 
  Примітки:
 
@@ -3073,7 +3079,7 @@ $ #Редактор#
 
  Видалення
 
-#Del# ^<wrap>Видалити символ (також може видалити блок, залежно від ~Налаштувань редактора~@EditorSettings@)
+ #Del# ^<wrap>Видалити символ (також може видалити блок, залежно від ~Налаштувань редактора~@EditorSettings@)
  #BS# Видалити символ ліворуч
  #Ctrl-Y# Видалити рядок
  #Ctrl-K, Alt-D# Видалити до кінця рядка
@@ -3143,6 +3149,7 @@ $ #Редактор#
  #ПравийCtrl-0..9# Встановити закладку 0..9 у поточній позиції
  #Ctrl-Shift-0..9# Встановити закладку 0..9 у поточній позиції
  #ЛівийCtrl-0..9# Перейти до позиції закладки 0..9
+ #Ctrl-Enter# Follow link (for URLs starting with https:, http: or mailto:) under cursor in system default browser
  #Shift-Enter# ^<wrap>Вставити в позицію курсора ім'я поточного файлу на панелі.
  #Ctrl-Shift-Enter# ^<wrap>Вставити в позицію курсора ім'я поточного файлу на пасивній панелі.
  #Ctrl-F# ^<wrap>Вставити в позицію курсора повне ім'я файлу, що редагується.

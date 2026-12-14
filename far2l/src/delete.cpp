@@ -241,7 +241,10 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 	if (DirSymLink || !Opt_DeleteToRecycleBin || Wipe)
 		return ERemoveDirectory(strSelName, Wipe);
 
-	return RemoveToRecycleBin(strSelName);
+	DR = RemoveToRecycleBin(strSelName);
+	if (DR != DELETE_NO_RECYCLE_BIN)
+		++ProcessedItems;
+	return DR;
 }
 
 static void FormatDeleteMultipleFilesMsg(FARString &strDeleteFilesMsg, const int SelCount)
@@ -352,7 +355,7 @@ static bool ShellConfirmDeletion(Panel *SrcPanel, bool &Wipe)
 	return true;
 }
 
-static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe)
+static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe, bool Recycle)
 {
 	ULONG ItemsCount = 0;
 
@@ -363,7 +366,7 @@ static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe)
 	SrcPanel->GetSelNameCompat(nullptr, FileAttr);
 	while (SrcPanel->GetSelNameCompat(&strSelName, FileAttr)) {
 		ItemsCount++;
-		if (!(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+		if ((!Recycle || Wipe) && !(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
 			if (FileAttr & FILE_ATTRIBUTE_DIRECTORY) {
 				if (!SDMS.Update(strSelName, Wipe))
 					return (ULONG)-1;
@@ -426,7 +429,7 @@ void ShellDelete(Panel *SrcPanel, bool Wipe)
 	ULONG ItemsCount = 0;
 
 	if (Opt.DelOpt.DelShowTotal) {
-		ItemsCount = ShellCalcCountOfItemsToDelete(SrcPanel, Wipe);
+		ItemsCount = ShellCalcCountOfItemsToDelete(SrcPanel, Wipe, Opt_DeleteToRecycleBin);
 		if (ItemsCount == (ULONG)-1)	// cancelled?
 			return;
 	}
@@ -451,8 +454,17 @@ void ShellDelete(Panel *SrcPanel, bool Wipe)
 
 			DR = ShellDeleteDirectory(ItemsCount, UpdateDiz, SrcPanel, strSelName, FileAttr, Wipe,
 					Opt_DeleteToRecycleBin);
-			if (DR == DELETE_NO_RECYCLE_BIN)
+			if (DR == DELETE_NO_RECYCLE_BIN) {
+				if (ItemsCount && !(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+					if (!SDMS.Update(strSelName, Wipe))
+						break;
+					DirInfo di;
+					if (di.FromFS(strSelName, 0) <= 0)
+						break;
+					ItemsCount+= di.DeviceCount + di.FileCount + di.DirCount;
+				}
 				DR = ShellDeleteDirectory(ItemsCount, UpdateDiz, SrcPanel, strSelName, FileAttr, Wipe, FALSE);
+			}
 		} else {
 			DR = ShellRemoveFile(strSelName, Wipe, Opt_DeleteToRecycleBin);
 		}
@@ -745,9 +757,11 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 
 	FARString FullName;
 	ConvertNameToFull(Name, FullName);
-	std::string name_arg = FullName.GetMB();
+	const auto &path = FullName.GetMB();
+	std::string name_arg = path;
 	std::string err_file_arg = err_file.GetMB();
-
+	struct stat original{};
+	const bool identified = sdc_lstat(path.c_str(), &original) == 0;
 
 	unsigned int flags = EF_HIDEOUT;
 	if (sudo_client_is_required_for(ExtractFilePath(name_arg).c_str(), true)
@@ -757,11 +771,26 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 	QuoteCmdArgIfNeed(name_arg);
 	QuoteCmdArgIfNeed(err_file_arg);
 
-	std::string cmd = GetMyScriptQuoted("trash.sh");
+	std::string cmd = "exec " + GetMyScriptQuoted("trash.sh");
 	cmd+= ' ';
 	cmd+= name_arg;
 	cmd+= ' ';
 	cmd+= err_file_arg;
+
+	auto sameObject = [&] {
+		struct stat current{};
+		return identified && sdc_lstat(path.c_str(), &current) == 0
+				&& current.st_dev == original.st_dev && current.st_ino == original.st_ino
+				&& (current.st_mode & S_IFMT) == (original.st_mode & S_IFMT);
+	};
+
+	auto changed = [&] {
+		if (SkipRecycleMode != -1)
+			return DELETE_SKIP;
+		WINPORT(SetLastError)(EBUSY);
+		return Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::Error, Msg::CannotDeleteFile,
+				Name, Msg::DeleteSkip, Msg::DeleteCancel) == 0 ? DELETE_SKIP : DELETE_CANCEL;
+	};
 
 	for (;;) {
 		int r = farExecuteA(cmd.c_str(), flags);
@@ -777,6 +806,8 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 
 		if (r == 0)
 			return DELETE_SUCCESS;
+		if (!sameObject())
+			return changed();
 
 		const int MsgCode = (SkipRecycleMode != -1)
 				? SkipRecycleMode
@@ -793,8 +824,10 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 			case 2:
 				return DELETE_SKIP;
 			case 1:
-				return DELETE_NO_RECYCLE_BIN;
+				return sameObject() ? DELETE_NO_RECYCLE_BIN : changed();
 		}
+		if (!sameObject())
+			return changed();
 	}
 }
 

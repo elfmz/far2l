@@ -259,7 +259,7 @@ private:
 	void ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessage, int CanBeAnnoying, int NoProgress);
 	void UpdatePlugin(int KeepSelection, int IgnoreVisible);
 
-	void MoveSelection(ListDataVec &NewList, ListDataVec &OldList);
+	void MoveSelection(ListDataVec &NewList, ListDataVec &OldList, bool FreshItems = false);
 	virtual int GetSelCount();
 	virtual int GetSelName(FARString *strName, DWORD &FileAttr, DWORD &FileMode, FAR_FIND_DATA_EX *fde = nullptr);
 	virtual void UngetSelName();

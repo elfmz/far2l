@@ -33,6 +33,13 @@ python3 WinPort/tests/BenchmarkFileOperations.py /path/to/baseline/far2l /path/t
 
 Use `--operation F5 --reuse-source` to keep one source tree across ordinary small-file copy runs. The sparse scenario verifies the full logical data and checks the physical allocation after copying.
 
+In a testing build, run the focused TTY regression tests for copy, panel refresh, attributes, and trash. The trash test supplies a private handler and uses a disposable directory.
+
+```sh
+python3 WinPort/tests/SmallCopyF5.py /path/to/far2l
+python3 WinPort/tests/FileOperationSmoke.py /path/to/far2l
+```
+
 ## How to write tests
 Actual tests written in JS and located under tests directory. They can use predefined functions described below to perform some actions.  
 Add your test as .js file with numbered name prefix, that number defines execution order as tests executed in alphabetical order.  

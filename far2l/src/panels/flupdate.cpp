@@ -34,6 +34,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "headers.hpp"
 
 #include <algorithm>
+#include <vector>
 #ifdef TESTING
 #include <chrono>
 #include <cstdlib>
@@ -484,15 +485,21 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 	CreateChangeNotification(FALSE);
 	CorrectPosition();
 
+#ifdef TESTING
+	const auto selectionStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (KeepSelection || PrevSelFileCount > 0) {
 		// ReadFileNames builds unselected items. Restore old state only when present.
 		const bool has_old_state = std::any_of(OldData.begin(), OldData.end(), [](const FileListItem *item) {
 			return item->Selected || item->PrevSelected || item->ShowFolderSize;
 		});
 		if (has_old_state)
-			MoveSelection(ListData, OldData);
+			MoveSelection(ListData, OldData, true);
 		OldData.Clear();
 	}
+#ifdef TESTING
+	const auto selectionEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
 	if (SortGroups)
 		ReadSortGroups(false);
@@ -527,10 +534,11 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 #ifdef TESTING
 	if (profileRead) {
 		using Microseconds = std::chrono::duration<double, std::micro>;
-		fprintf(stderr, "PanelRead cursor_us=%.0f item_us=%.0f highlight_us=%.0f sort_us=%.0f ready_us=%.0f"
+		fprintf(stderr, "PanelRead cursor_us=%.0f item_us=%.0f highlight_us=%.0f selection_us=%.0f sort_us=%.0f ready_us=%.0f"
 				" entries=%zu error=%u path=%s\n",
 				Microseconds(loopStart - cursorStart + cursorReads).count(),
 				Microseconds(loopEnd - loopStart - cursorReads).count(), Microseconds(highlightEnd - highlightStart).count(),
+				Microseconds(selectionEnd - selectionStart).count(),
 				Microseconds(sortEnd - sortStart).count(), Microseconds(ReadClock::now() - cursorStart).count(),
 				static_cast<size_t>(ListData.Count()), FindErrorCode, strCurDir.GetMB().c_str());
 	}
@@ -614,17 +622,48 @@ static int _cdecl SortSearchList(const void *el1, const void *el2)
 	return StrCmp(SPtr1[0]->strName, SPtr2[0]->strName);
 }
 
-void FileList::MoveSelection(ListDataVec &NewList, ListDataVec &OldList)
+void FileList::MoveSelection(ListDataVec &NewList, ListDataVec &OldList, bool FreshItems)
 {
 	SelFileCount = 0;
 	SelFileSize = 0;
 	CacheSelIndex = -1;
 	CacheSelClearIndex = -1;
-	far_qsort(OldList.Data(), OldList.Count(), sizeof(*OldList.Data()), SortSearchList);
+	auto *oldItems = OldList.Data();
+	size_t oldCount = OldList.Count();
+	if (!oldCount)
+		return;
+	std::vector<FileListItem *> sparse;
+	if (FreshItems && oldCount >= 128) {
+		const size_t limit = oldCount / 8;
+		for (auto *item : OldList) {
+			if (item->Selected || item->PrevSelected || item->ShowFolderSize) {
+				sparse.push_back(item);
+				if (sparse.size() > limit)
+					break;
+			}
+		}
+		if (sparse.empty())
+			return;
+		if (sparse.size() <= limit) {
+			far_qsort(sparse.data(), sparse.size(), sizeof(*sparse.data()), SortSearchList);
+			// StrCmp also equates some different Unicode spellings. Keep the
+			// original lookup if one of those names has ambiguous old state.
+			const bool ambiguous = std::any_of(OldList.begin(), OldList.end(), [&](FileListItem *item) {
+				const auto match = static_cast<FileListItem **>(bsearch(&item, sparse.data(), sparse.size(),
+						sizeof(*sparse.data()), SortSearchList));
+				return match && *match != item;
+			});
+			if (!ambiguous) {
+				oldItems = sparse.data();
+				oldCount = sparse.size();
+			}
+		}
+	}
+	if (oldItems != sparse.data())
+		far_qsort(oldItems, oldCount, sizeof(*oldItems), SortSearchList);
 
 	for (auto &NewItem : NewList) {
-		FileListItem **OldPtr = (FileListItem **)bsearch(&NewItem, OldList.Data(), OldList.Count(),
-				sizeof(*OldList.Data()), SortSearchList);
+		auto OldPtr = static_cast<FileListItem **>(bsearch(&NewItem, oldItems, oldCount, sizeof(*oldItems), SortSearchList));
 
 		if (OldPtr) {
 			if ((*OldPtr)->ShowFolderSize) {

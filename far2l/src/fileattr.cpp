@@ -39,11 +39,12 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "pathmix.hpp"
 #include "fileowner.hpp"
 
+#ifdef __APPLE__
+#include <Availability.h>
+#endif
+
 int ESetFileMode(const wchar_t *Name, DWORD Mode, int SkipMode)
 {
-	//_SVS(SysLog(L"Attr=0x%08X",Attr));
-	fprintf(stderr, "ESetFileMode('%ls', 0x%x)\n", Name, Mode);
-
 	const std::string &mb_name = Wide2MB(Name);
 
 	for (;;) {
@@ -76,25 +77,34 @@ int ESetFileMode(const wchar_t *Name, DWORD Mode, int SkipMode)
 int ESetFileTime(const wchar_t *Name, FILETIME *AccessTime, FILETIME *ModifyTime, DWORD FileAttr,
 		int SkipMode)
 {
-	fprintf(stderr, "ESetFileTime('%ls', %p, %p)\n", Name, AccessTime, ModifyTime);
-
 	if (!AccessTime && !ModifyTime)
 		return SETATTR_RET_OK;
 
 	const std::string &mb_name = Wide2MB(Name);
-	struct stat s{};
-	if (sdc_stat(mb_name.c_str(), &s) != 0)
-		memset(&s, 0, sizeof(s));
-
+	struct timespec access{}, modification{};
 	if (AccessTime)
-		WINPORT(FileTime_Win32ToUnix)(AccessTime, &s.st_atim);
+		WINPORT(FileTime_Win32ToUnix)(AccessTime, &access);
 	if (ModifyTime)
-		WINPORT(FileTime_Win32ToUnix)(ModifyTime, &s.st_mtim);
+		WINPORT(FileTime_Win32ToUnix)(ModifyTime, &modification);
 
 	for (;;) {
-		struct timespec times[2] = {s.st_atim, s.st_mtim};
+#if defined(UTIME_OMIT) && (!defined(__APPLE__) \
+		|| (defined(MAC_OS_X_VERSION_10_13) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_X_VERSION_10_13))
+		const struct timespec omit{0, UTIME_OMIT};
+		const struct timespec times[2] = {AccessTime ? access : omit, ModifyTime ? modification : omit};
 		if (sdc_utimens(mb_name.c_str(), times) == 0)
 			break;
+#else
+		struct stat current{};
+		// If one field is unchanged, read it again on retry. An unsuccessful
+		// stat must never turn that field into the Unix epoch.
+		if ((AccessTime && ModifyTime) || sdc_stat(mb_name.c_str(), &current) == 0) {
+			const struct timespec times[2] = {AccessTime ? access : current.st_atim,
+					ModifyTime ? modification : current.st_mtim};
+			if (sdc_utimens(mb_name.c_str(), times) == 0)
+				break;
+		}
+#endif
 
 		int Code;
 
@@ -120,11 +130,17 @@ int ESetFileTime(const wchar_t *Name, FILETIME *AccessTime, FILETIME *ModifyTime
 	return SETATTR_RET_OK;
 }
 
-int ESetFileOwner(LPCWSTR Name, LPCWSTR Owner, int SkipMode)
+int ESetFileOwner(LPCWSTR Name, LPCWSTR Owner, int SkipMode, FileOwnershipCache *Cache)
 {
-	fprintf(stderr, "ESetFileOwner('%ls', '%ls')\n", Name, Owner);
+	const auto path = Wide2MB(Name);
+	std::optional<uid_t> local;
+	auto &id = Cache ? Cache->owner : local;
 	int Ret = SETATTR_RET_OK;
-	while (!SetOwner(Name, Owner)) {
+	for (;;) {
+		if (!id)
+			id = OwnerIDByName(Owner);
+		if (id && sdc_chown(path.c_str(), *id, -1) == 0)
+			break;
 		int Code;
 		if (SkipMode != SETATTR_RET_UNKNOWN)
 			Code = SkipMode;
@@ -146,11 +162,17 @@ int ESetFileOwner(LPCWSTR Name, LPCWSTR Owner, int SkipMode)
 	return Ret;
 }
 
-int ESetFileGroup(LPCWSTR Name, LPCWSTR Group, int SkipMode)
+int ESetFileGroup(LPCWSTR Name, LPCWSTR Group, int SkipMode, FileOwnershipCache *Cache)
 {
-	fprintf(stderr, "ESetFileGroup('%ls', '%ls')\n", Name, Group);
+	const auto path = Wide2MB(Name);
+	std::optional<gid_t> local;
+	auto &id = Cache ? Cache->group : local;
 	int Ret = SETATTR_RET_OK;
-	while (!SetGroup(Name, Group)) {
+	for (;;) {
+		if (!id)
+			id = GroupIDByName(Group);
+		if (id && sdc_chown(path.c_str(), -1, *id) == 0)
+			break;
 		int Code;
 		if (SkipMode != SETATTR_RET_UNKNOWN)
 			Code = SkipMode;

@@ -23,13 +23,15 @@ CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 class Terminal:
-    def __init__(self, executable, profile, parent, other, mode, options=()):
+    def __init__(self, executable, profile, parent, other, mode, options=(), extra_environment=None):
         self.output = bytearray()
         self.log = profile / "far2l.log"
         environment = dict(os.environ, TERM="xterm-256color", FAR2L_STD=str(self.log))
         environment.pop("FAR2L_TEST_ENUMERATION", None)
         if mode:
             environment["FAR2L_TEST_ENUMERATION"] = mode
+        if extra_environment:
+            environment.update(extra_environment)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))

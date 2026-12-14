@@ -838,63 +838,68 @@ void ShellSetFileAttributesMsg(const wchar_t *Name)
 	PreRedraw.SetParam(preRedrawItem.Param);
 }
 
-bool ReadFileTime(int Type, const wchar_t *Name, FILETIME &FileTime, const wchar_t *OSrcDate,
+static bool ReadFileTime(const FILETIME &OriginalFileTime, FILETIME &FileTime, const wchar_t *OSrcDate,
 		const wchar_t *OSrcTime)
 {
-	bool Result = false;
-	FAR_FIND_DATA_EX ffd = {};
+	FILETIME originalLocal{};
+	SYSTEMTIME st{};
+	if (!WINPORT(FileTimeToLocalFileTime)(&OriginalFileTime, &originalLocal)
+			|| !WINPORT(FileTimeToSystemTime)(&originalLocal, &st))
+		return false;
 
-	if (apiGetFindDataEx(Name, ffd)) {
-		LPFILETIME Times[] = {&ffd.ftLastWriteTime, &ffd.ftCreationTime, &ffd.ftLastAccessTime,
-				&ffd.ftChangeTime};
-		LPFILETIME OriginalFileTime = Times[Type];
-		FILETIME oft = {};
-		if (WINPORT(FileTimeToLocalFileTime)(OriginalFileTime, &oft)) {
-			SYSTEMTIME ost = {};
-			if (WINPORT(FileTimeToSystemTime)(&oft, &ost)) {
-				WORD DateN[3] = {};
-				GetFileDateAndTime(OSrcDate, DateN, ARRAYSIZE(DateN), GetDateSeparator());
-				WORD TimeN[4] = {};
-				GetFileDateAndTime(OSrcTime, TimeN, ARRAYSIZE(TimeN), GetTimeSeparator());
-				SYSTEMTIME st = {};
-
-				switch (GetDateFormat()) {
-					case 0:
-						st.wMonth = DateN[0] != (WORD)-1 ? DateN[0] : ost.wMonth;
-						st.wDay = DateN[1] != (WORD)-1 ? DateN[1] : ost.wDay;
-						st.wYear = DateN[2] != (WORD)-1 ? DateN[2] : ost.wYear;
-						break;
-					case 1:
-						st.wDay = DateN[0] != (WORD)-1 ? DateN[0] : ost.wDay;
-						st.wMonth = DateN[1] != (WORD)-1 ? DateN[1] : ost.wMonth;
-						st.wYear = DateN[2] != (WORD)-1 ? DateN[2] : ost.wYear;
-						break;
-					default:
-						st.wYear = DateN[0] != (WORD)-1 ? DateN[0] : ost.wYear;
-						st.wMonth = DateN[1] != (WORD)-1 ? DateN[1] : ost.wMonth;
-						st.wDay = DateN[2] != (WORD)-1 ? DateN[2] : ost.wDay;
-						break;
-				}
-
-				st.wHour = TimeN[0] != (WORD)-1 ? (TimeN[0]) : ost.wHour;
-				st.wMinute = TimeN[1] != (WORD)-1 ? (TimeN[1]) : ost.wMinute;
-				st.wSecond = TimeN[2] != (WORD)-1 ? (TimeN[2]) : ost.wSecond;
-				st.wMilliseconds = TimeN[3] != (WORD)-1 ? (TimeN[3]) : ost.wMilliseconds;
-
-				if (st.wYear < 100) {
-					st.wYear = static_cast<WORD>(ConvertYearToFull(st.wYear));
-				}
-
-				FILETIME lft = {};
-				if (WINPORT(SystemTimeToFileTime)(&st, &lft)) {
-					if (WINPORT(LocalFileTimeToFileTime)(&lft, &FileTime)) {
-						Result = WINPORT(CompareFileTime)(&FileTime, OriginalFileTime) != 0;
-					}
-				}
-			}
-		}
+	WORD date[3]{};
+	WORD time[4]{};
+	GetFileDateAndTime(OSrcDate, date, ARRAYSIZE(date), GetDateSeparator());
+	GetFileDateAndTime(OSrcTime, time, ARRAYSIZE(time), GetTimeSeparator());
+	const auto replace = [](WORD &field, WORD value) {
+		if (value != (WORD)-1)
+			field = value;
+	};
+	switch (GetDateFormat()) {
+		case 0:
+			replace(st.wMonth, date[0]);
+			replace(st.wDay, date[1]);
+			replace(st.wYear, date[2]);
+			break;
+		case 1:
+			replace(st.wDay, date[0]);
+			replace(st.wMonth, date[1]);
+			replace(st.wYear, date[2]);
+			break;
+		default:
+			replace(st.wYear, date[0]);
+			replace(st.wMonth, date[1]);
+			replace(st.wDay, date[2]);
+			break;
 	}
-	return Result;
+	replace(st.wHour, time[0]);
+	replace(st.wMinute, time[1]);
+	replace(st.wSecond, time[2]);
+	replace(st.wMilliseconds, time[3]);
+	if (st.wYear < 100)
+		st.wYear = static_cast<WORD>(ConvertYearToFull(st.wYear));
+
+	FILETIME local{};
+	return WINPORT(SystemTimeToFileTime)(&st, &local) && WINPORT(LocalFileTimeToFileTime)(&local, &FileTime)
+			&& WINPORT(CompareFileTime)(&FileTime, &OriginalFileTime) != 0;
+}
+
+static int ApplyFileTimes(const FARString &name, DWORD attributes, const SetAttrDlgParam &param,
+		const DialogItemEx *items, int skipMode)
+{
+	if (!param.OAccessTime && !param.OModifyTime)
+		return SETATTR_RET_OK;
+	FAR_FIND_DATA_EX current{};
+	if (!apiGetFindDataEx(name, current))
+		return SETATTR_RET_OK;
+
+	FILETIME access{}, modification{};
+	const bool setAccess = param.OAccessTime && ReadFileTime(current.ftUnixAccessTime, access,
+			items[SA_FIXEDIT_LAST_ACCESS_DATE].strData, items[SA_FIXEDIT_LAST_ACCESS_TIME].strData);
+	const bool setModification = param.OModifyTime && ReadFileTime(current.ftUnixModificationTime, modification,
+			items[SA_FIXEDIT_LAST_MODIFICATION_DATE].strData, items[SA_FIXEDIT_LAST_MODIFICATION_TIME].strData);
+	return ESetFileTime(name, setAccess ? &access : nullptr, setModification ? &modification : nullptr,
+			attributes, skipMode);
 }
 
 void PR_ShellSetFileAttributesMsg()
@@ -925,11 +930,12 @@ static void CheckFileOwnerGroup(FARString &strName, FARString &strNameIDShow,
 }
 
 static bool ApplyFileOwnerGroupIfChanged(LPCWSTR strCur,
-		int (*ESetFN)(LPCWSTR Name, LPCWSTR Owner, int SkipMode),
-		int &SkipMode, const FARString &strSelName, const FARString &strInit, bool force = false)
+		int (*ESetFN)(LPCWSTR Name, LPCWSTR Owner, int SkipMode, FileOwnershipCache *Cache),
+		FileOwnershipCache &ownership, int &SkipMode, const FARString &strSelName, const FARString &strInit,
+		bool force = false)
 {
 	if (*strCur && (force || StrCmp(strInit, strCur))) {
-		int Result = ESetFN(strSelName, strCur, SkipMode);
+		int Result = ESetFN(strSelName, strCur, SkipMode, &ownership);
 		if (Result == SETATTR_RET_SKIPALL) {
 			SkipMode = SETATTR_RET_SKIP;
 		}
@@ -942,20 +948,27 @@ static bool ApplyFileOwnerGroupIfChanged(LPCWSTR strCur,
 
 static void ApplyFSFileFlags(DialogItemEx *AttrDlg, const FARString &strSelName, DWORD FileAttr)
 {
-	FSFileFlagsSafe FFFlags(strSelName.GetMB(), FileAttr);
-	if (AttrDlg[SA_CHECKBOX_IMMUTABLE].Selected == BSTATE_CHECKED
-			|| AttrDlg[SA_CHECKBOX_IMMUTABLE].Selected == BSTATE_UNCHECKED) {
-		FFFlags.SetImmutable(AttrDlg[SA_CHECKBOX_IMMUTABLE].Selected != BSTATE_UNCHECKED);
-	}
-	if (AttrDlg[SA_CHECKBOX_APPEND].Selected == BSTATE_CHECKED
-			|| AttrDlg[SA_CHECKBOX_APPEND].Selected == BSTATE_UNCHECKED) {
-		FFFlags.SetAppend(AttrDlg[SA_CHECKBOX_APPEND].Selected != BSTATE_UNCHECKED);
-	}
+	const auto requested = [&](int item) {
+		return AttrDlg[item].Selected == BSTATE_CHECKED || AttrDlg[item].Selected == BSTATE_UNCHECKED;
+	};
+	const bool immutable = requested(SA_CHECKBOX_IMMUTABLE);
+	const bool append = requested(SA_CHECKBOX_APPEND);
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__)
-	if (AttrDlg[SA_CHECKBOX_HIDDEN].Selected == BSTATE_CHECKED
-			|| AttrDlg[SA_CHECKBOX_HIDDEN].Selected == BSTATE_UNCHECKED) {
-		FFFlags.SetHidden(AttrDlg[SA_CHECKBOX_HIDDEN].Selected != BSTATE_UNCHECKED);
-	}
+	const bool hidden = requested(SA_CHECKBOX_HIDDEN);
+#else
+	const bool hidden = false;
+#endif
+	if (!immutable && !append && !hidden)
+		return;
+
+	FSFileFlagsSafe FFFlags(strSelName.GetMB(), FileAttr);
+	if (immutable)
+		FFFlags.SetImmutable(AttrDlg[SA_CHECKBOX_IMMUTABLE].Selected == BSTATE_CHECKED);
+	if (append)
+		FFFlags.SetAppend(AttrDlg[SA_CHECKBOX_APPEND].Selected == BSTATE_CHECKED);
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__)
+	if (hidden)
+		FFFlags.SetHidden(AttrDlg[SA_CHECKBOX_HIDDEN].Selected == BSTATE_CHECKED);
 #endif
 	FFFlags.Apply(strSelName.GetMB());
 }
@@ -1608,6 +1621,7 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 				TPreRedrawFuncGuard preRedrawFuncGuard(PR_ShellSetFileAttributesMsg);
 				ShellSetFileAttributesMsg(SelCount == 1 ? strSelName.CPtr() : nullptr);
 				int SkipMode = SETATTR_RET_UNKNOWN;
+				FileOwnershipCache ownership;
 
 				if (SelCount == 1 && (FileAttr & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
 					FARString OldSymLink;
@@ -1649,37 +1663,20 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 									Opt.OwnerGroupShowId
 										? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_OWNER].strData)
 										: AttrDlg[SA_COMBO_OWNER].strData.CPtr(),
-									ESetFileOwner, SkipMode,
+									ESetFileOwner, ownership, SkipMode,
 									strSelName, DlgParam.strInitOwner))
 							break;
 						if (!ApplyFileOwnerGroupIfChanged(
 									Opt.OwnerGroupShowId
 										? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_GROUP].strData)
 										: AttrDlg[SA_COMBO_GROUP].strData.CPtr(),
-									ESetFileGroup, SkipMode,
+									ESetFileGroup, ownership, SkipMode,
 									strSelName, DlgParam.strInitGroup))
 							break;
 					}
 
-					FILETIME UnixAccessTime = {}, UnixModificationTime = {};
-					int SetAccessTime = DlgParam.OAccessTime
-							&& ReadFileTime(0, strSelName, UnixAccessTime,
-									AttrDlg[SA_FIXEDIT_LAST_ACCESS_DATE].strData,
-									AttrDlg[SA_FIXEDIT_LAST_ACCESS_TIME].strData);
-					int SetModifyTime = DlgParam.OModifyTime
-							&& ReadFileTime(1, strSelName, UnixModificationTime,
-									AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_DATE].strData,
-									AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_TIME].strData);
-
-					//_SVS(SysLog(L"\n\tSetWriteTime=%d\n\tSetCreationTime=%d\n\tSetLastAccessTime=%d",SetWriteTime,SetCreationTime,SetLastAccessTime));
-
-					if (SetAccessTime || SetModifyTime) {
-						if (ESetFileTime(strSelName, SetAccessTime ? &UnixAccessTime : nullptr,
-									SetModifyTime ? &UnixModificationTime : nullptr, FileAttr, SkipMode)
-								== SETATTR_RET_SKIPALL) {
-							SkipMode = SETATTR_RET_SKIP;
-						}
-					}
+					if (ApplyFileTimes(strSelName, FileAttr, DlgParam, AttrDlg, SkipMode) == SETATTR_RET_SKIPALL)
+						SkipMode = SETATTR_RET_SKIP;
 
 					if ((FileMode & EDITABLE_MODES) != (NewMode & EDITABLE_MODES)) {
 						if (ESetFileMode(strSelName, NewMode, SkipMode) == SETATTR_RET_SKIPALL) {
@@ -1740,30 +1737,19 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 										Opt.OwnerGroupShowId
 											? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_OWNER].strData)
 											: AttrDlg[SA_COMBO_OWNER].strData.CPtr(),
-										ESetFileOwner, SkipMode,
+										ESetFileOwner, ownership, SkipMode,
 										strSelName, DlgParam.strInitOwner))
 								break;
 							if (!ApplyFileOwnerGroupIfChanged(
 										Opt.OwnerGroupShowId
 											? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_GROUP].strData)
 											: AttrDlg[SA_COMBO_GROUP].strData.CPtr(),
-										ESetFileGroup, SkipMode,
+										ESetFileGroup, ownership, SkipMode,
 										strSelName, DlgParam.strInitGroup))
 								break;
 						}
 
-						FILETIME UnixAccessTime = {}, UnixModificationTime = {};
-						int SetAccessTime = DlgParam.OAccessTime
-								&& ReadFileTime(0, strSelName, UnixAccessTime,
-										AttrDlg[SA_FIXEDIT_LAST_ACCESS_DATE].strData,
-										AttrDlg[SA_FIXEDIT_LAST_ACCESS_TIME].strData);
-						int SetModifyTime = DlgParam.OModifyTime
-								&& ReadFileTime(1, strSelName, UnixModificationTime,
-										AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_DATE].strData,
-										AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_TIME].strData);
-
-						RetCode = ESetFileTime(strSelName, SetAccessTime ? &UnixAccessTime : nullptr,
-								SetModifyTime ? &UnixModificationTime : nullptr, FileAttr, SkipMode);
+						RetCode = ApplyFileTimes(strSelName, FileAttr, DlgParam, AttrDlg, SkipMode);
 
 						if (RetCode == SETATTR_RET_ERROR)
 							break;
@@ -1793,7 +1779,7 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 							if ((FileAttr & FILE_ATTRIBUTE_DIRECTORY)
 									&& AttrDlg[SA_CHECKBOX_SUBFOLDERS].Selected) {
 								ScanTree ScTree(FALSE);
-								ScTree.SetFindPath(strSelName, L"*");
+								ScTree.SetFindPath(strSelName, L"*", FSCANTREE_FILESFIRST | FSCANTREE_STOP_ON_ERROR);
 								DWORD LastTime = WINPORT(GetTickCount)();
 								FARString strFullName;
 
@@ -1815,7 +1801,7 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 													Opt.OwnerGroupShowId
 														? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_OWNER].strData)
 														: AttrDlg[SA_COMBO_OWNER].strData.CPtr(),
-													ESetFileOwner,
+													ESetFileOwner, ownership,
 													SkipMode, strFullName, DlgParam.strInitOwner,
 													DlgParam.OSubfoldersState))
 											break;
@@ -1823,36 +1809,22 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 													Opt.OwnerGroupShowId
 														? FileOwnerGroupIDShowNameSanitize(AttrDlg[SA_COMBO_GROUP].strData)
 														: AttrDlg[SA_COMBO_GROUP].strData.CPtr(),
-													ESetFileGroup,
+													ESetFileGroup, ownership,
 													SkipMode, strFullName, DlgParam.strInitGroup,
 													DlgParam.OSubfoldersState))
 											break;
 									}
 
-									SetAccessTime = DlgParam.OAccessTime
-											&& ReadFileTime(0, strFullName, UnixAccessTime,
-													AttrDlg[SA_FIXEDIT_LAST_ACCESS_DATE].strData,
-													AttrDlg[SA_FIXEDIT_LAST_ACCESS_TIME].strData);
-									SetModifyTime = DlgParam.OModifyTime
-											&& ReadFileTime(1, strFullName, UnixModificationTime,
-													AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_DATE].strData,
-													AttrDlg[SA_FIXEDIT_LAST_MODIFICATION_TIME].strData);
-
-									if (SetAccessTime || SetModifyTime) {
-										RetCode = ESetFileTime(strFullName,
-												SetAccessTime ? &UnixAccessTime : nullptr,
-												SetModifyTime ? &UnixModificationTime : nullptr,
-												FindData.dwFileAttributes, SkipMode);
-
-										if (RetCode == SETATTR_RET_ERROR) {
-											Cancel = true;
-											break;
-										} else if (RetCode == SETATTR_RET_SKIP)
-											continue;
-										else if (RetCode == SETATTR_RET_SKIPALL) {
-											SkipMode = SETATTR_RET_SKIP;
-											continue;
-										}
+									RetCode = ApplyFileTimes(strFullName, FindData.dwFileAttributes, DlgParam, AttrDlg, SkipMode);
+									if (RetCode == SETATTR_RET_ERROR) {
+										Cancel = true;
+										break;
+									}
+									if (RetCode == SETATTR_RET_SKIP)
+										continue;
+									if (RetCode == SETATTR_RET_SKIPALL) {
+										SkipMode = SETATTR_RET_SKIP;
+										continue;
 									}
 
 									if (((FindData.dwUnixMode | SetMode) & (~ClearMode))
@@ -1870,7 +1842,13 @@ bool ShellSetFileAttributes(Panel *SrcPanel, LPCWSTR Object)
 											continue;
 										}
 									}
-									ApplyFSFileFlags(AttrDlg, strFullName, FileAttr);
+									ApplyFSFileFlags(AttrDlg, strFullName, FindData.dwFileAttributes);
+								}
+								if (const int error = ScTree.GetEnumerationError()) {
+									WINPORT(SetLastError)(error);
+									Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error,
+											Msg::ReadFolderError, strSelName, Msg::Ok);
+									Cancel = true;
 								}
 							}
 						}

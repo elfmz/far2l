@@ -34,6 +34,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <map>
+#include <optional>
 
 template <class ID, const char *(*UNCACHED_LOOKUP)(ID)>
 class CachedFileLookupT
@@ -78,5 +79,5 @@ bool WINAPI GetFileOwnerIDShow(const wchar_t *Computer, const wchar_t *Name,
 bool WINAPI GetFileGroupIDShow(const wchar_t *Computer, const wchar_t *Name,
 		FARString &strGroup, FARString &strGroupIDShow, unsigned int id_minchars = 0);
 
-bool SetOwner(LPCWSTR Object, LPCWSTR Owner);
-bool SetGroup(LPCWSTR Object, LPCWSTR Group);
+std::optional<uid_t> OwnerIDByName(LPCWSTR Owner);
+std::optional<gid_t> GroupIDByName(LPCWSTR Group);

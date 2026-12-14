@@ -10,16 +10,22 @@ or via `git log --no-merges --pretty=format:"%as: %B"`).
 * Fix slow bracketed paste of large text
 * Fix NUL chars in copypasted strings
 * Fix directory creation with quotes in the name
-* Several bugfixes and improvements
-
 * Find file (**Alt+F7**): **Respect .gitignore** for local searches, enabled by default. Applies project `.gitignore` patterns during traversal and skips matching directory trees without launching Git.
+* Fix: Pass multiline commands to plugins
+* Editor: Support multiline regex search and replace
+* Editor: Show physical line-ending CR and LF (toggled by **Ctrl+Shift+F5**)
+* Editor: Follow links by **Ctrl+Enter** (for URLs starting with https:, http: or mailto:) in system default browser
+* _colorer plugin_: Preview coloring on large editor jumps and fix parse-cache bounds for large files
+* _NetRocks plugin_: speed up SMB directory enumeration and Allow nonempty folders removal in connection list
+* _Transformer plugin_: add modal image previews
+* Several bugfixes and improvements
 
 ## 2.9.1 beta (2026-10-07)
 * GUI|WX: Drag files out of far2l panels
 * Quick view panel: Directory summary information improvements; colorer on for file preview
 * Command line: AutoComplete more correct working inside plugin panels
 * Task list (**Ctrl+W** or **F9**->Commands->Task list): built-in realization instead of htop/top
-* _colorer plugin_: Now working in Viewer (by defauil off) and Quick View panel (by default on), configurable in FarColorer's settings in Viewer coloring combobox
+* _colorer plugin_: Now working in Viewer (by default off) and Quick View panel (by default on), configurable in FarColorer's settings in Viewer coloring combobox
 * _colorer plugin_: Update colorer schemes to v1.3.0 (see: [CHANGELOG.md](https://github.com/elfmz/far2l/blob/master/plugins/colorer/configs/base/CHANGELOG.md))
 * _colorer plugin_: Update colorer library to v1.6.0-05.09.2026
 * _colorer plugin_: New colorer styles for true color

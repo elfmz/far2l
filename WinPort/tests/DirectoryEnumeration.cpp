@@ -393,7 +393,7 @@ int main(int argc, char **argv)
 
 		const auto legacy = Enumerate(root, "legacy");
 		Require(legacy.entries.size() >= 1610 && legacy.end == ERROR_NO_MORE_FILES, "legacy enumeration");
-		for (const auto *mode : {"posix", "native", "bulk-fail-first"}) {
+		for (const auto *mode : {"posix", "native", "bulk-fail-first", "bulk-mismatch-first"}) {
 			std::cout << "Comparing " << mode << '\n' << std::flush;
 			const auto before = Enumerate(root, "legacy");
 			const auto actual = Enumerate(root, mode);

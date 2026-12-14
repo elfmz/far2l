@@ -13,6 +13,7 @@ class DarwinDirReader
 	int _remaining = 0;
 #ifdef TESTING
 	int _batchesBeforeFailure = -1;
+	bool _testMetadataMismatch = false;
 #endif
 
 public:

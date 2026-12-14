@@ -115,6 +115,30 @@ namespace
 		offset+= bytes;
 		return true;
 	}
+
+	bool MatchesStat(int fd, const DarwinDirReader::Entry &entry)
+	{
+		struct stat actual;
+		int result;
+		do {
+			result = fstatat(fd, entry.name, &actual, AT_SYMLINK_NOFOLLOW);
+		} while (result < 0 && errno == EINTR);
+		if (result < 0)
+			return false;
+
+		const auto &bulk = entry.metadata;
+		const auto sameTime = [](const timespec &a, const timespec &b) {
+			return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+		};
+		return bulk.st_dev == actual.st_dev && bulk.st_ino == actual.st_ino
+				&& bulk.st_uid == actual.st_uid && bulk.st_gid == actual.st_gid
+				&& bulk.st_mode == actual.st_mode && bulk.st_flags == actual.st_flags
+				&& bulk.st_nlink == actual.st_nlink && bulk.st_blksize == actual.st_blksize
+				&& bulk.st_blocks == actual.st_blocks && bulk.st_size == actual.st_size
+				&& sameTime(bulk.st_mtimespec, actual.st_mtimespec)
+				&& sameTime(bulk.st_ctimespec, actual.st_ctimespec)
+				&& sameTime(bulk.st_atimespec, actual.st_atimespec);
+	}
 }
 
 DarwinDirReader::~DarwinDirReader()
@@ -141,6 +165,8 @@ std::unique_ptr<DarwinDirReader> DarwinDirReader::Open(int parentFd)
 		reader->_batchesBeforeFailure = 0;
 	else if (test && std::strcmp(test, "bulk-fail-later") == 0)
 		reader->_batchesBeforeFailure = 1;
+	else if (test && std::strcmp(test, "bulk-mismatch-first") == 0)
+		reader->_testMetadataMismatch = true;
 #endif
 	return reader;
 }
@@ -195,8 +221,14 @@ bool DarwinDirReader::Next(Entry &entry)
 					break;
 			}
 			// A batch with no usable metadata would require both bulk reading
-			// and a stat for every entry. The POSIX stream is still untouched.
-			if (!entry.hasStat) {
+			// and a stat for every entry. Some filesystems also synthesize
+			// different inode numbers for bulk records and stat(). Check that
+			// the metadata agrees while the POSIX stream is still untouched.
+#ifdef TESTING
+			if (_testMetadataMismatch && entry.hasStat)
+				entry.metadata.st_ino ^= 1;
+#endif
+			if (!entry.hasStat || !MatchesStat(_fd, entry)) {
 				errno = ENOTSUP;
 				return false;
 			}

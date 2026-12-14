@@ -447,6 +447,8 @@ const ConfigOpt g_cfg_opts[] {
 		L"CopyFiles", L"Uses write-through mode for copy operations" },
 	{OST_COMMON, NSecSystem, "CopyXAttr", &Opt.CMOpt.CopyXAttr, 0,
 		L"CopyFiles", L"Copies extended file attributes when supported" },
+	{OST_COMMON, NSecSystem, "SmallCopyWorkers", &Opt.CMOpt.SmallCopyWorkers, -1,
+		L"CopyFiles", L"Workers for small copies: -1 selects automatic mode, 0 or 1 uses serial copying, 2 through 8 enables parallel preparation" },
 	{OST_NONE,   NSecSystem, "CopyAccessMode", &Opt.CMOpt.CopyAccessMode, 1,
 		L"CopyFiles", L"Copies file access mode and permission bits when supported" },
 	{OST_COMMON, NSecSystem, "MultiCopy", &Opt.CMOpt.MultiCopy, 0,

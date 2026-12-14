@@ -44,7 +44,10 @@ class FileFilter;
 #include "FARString.hpp"
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <sys/stat.h>
 #include <vector>
 
 enum COPY_CODES
@@ -149,22 +152,31 @@ class ShellFileTransfer
 	uint64_t _ResumeOffset = 0;
 	DWORD _DstFlags    = 0;
 	DWORD _ModeToCreateWith = 0;
+	std::optional<struct stat> _MoveResumeSource;
 
 	File _SrcFile, _DestFile;
 	bool _LastWriteWasHole = false;
+	bool _SourceAtEnd = false;
+#ifdef __linux__
+	bool _TryCopyFileRange = true;
+#endif
+	bool _TrySparseSeek = true;
+	uint64_t _SparseProbeAfter = 0;
 	bool _Done             = false;
 	std::unique_ptr<ShellCopyFileExtendedAttributes> _XAttrCopyPtr;
 
 	void Undo();
+	void VerifyMoveResumePrefix();
 	void RetryCancel(const wchar_t *Text, const wchar_t *Object);
 	DWORD PieceWrite(const void *Data, DWORD Size);
 	DWORD PieceWriteHole(DWORD Size);
+	DWORD SkipSourceHole();
 	DWORD PieceCopy();
 
 public:
 	ShellFileTransfer(const wchar_t *SrcName, const FAR_FIND_DATA_EX &SrcData, const FARString &strDestName,
 			bool Append, bool Resume, ShellCopyBuffer &CopyBuffer, COPY_FLAGS &Flags,
-			ShellCopyProgressState &ProgressState);
+			ShellCopyProgressState &ProgressState, const std::function<int()> &TakeSource);
 	~ShellFileTransfer();
 
 	void Do();
@@ -200,6 +212,7 @@ class ShellCopy
 	bool Background{false};
 	bool FrameLocked{false};
 	bool UpdateDiz{false};
+	bool CopyTotalsCalculated{false};
 	FARString SourceDir;
 	std::vector<FARString> OperationItems;
 	std::vector<FARString> OperationDestinations;
@@ -226,14 +239,15 @@ class ShellCopy
 
 	bool IsSymlinkTargetAlsoCopied(const wchar_t *SymLink);
 
+	std::optional<COPY_CODES> TryRenameDirectory(const wchar_t *destination);
 	COPY_CODES CopyFileTree(const wchar_t *Dest);
 	COPY_CODES ShellCopyOneFile(const wchar_t *Src, const FAR_FIND_DATA_EX &SrcData, FARString &strDest,
-			int KeepPathPos, int Rename);
+			int KeepPathPos, int Rename, const std::function<int()> &TakeSource = {});
 	COPY_CODES ShellCopyOneFileNoRetry(const wchar_t *Src, const FAR_FIND_DATA_EX &SrcData,
-			FARString &strDest, int KeepPathPos, int Rename);
+			FARString &strDest, int KeepPathPos, int Rename, const std::function<int()> &TakeSource);
 
 	int ShellCopyFile(const wchar_t *SrcName, const FAR_FIND_DATA_EX &SrcData, FARString &strDestName,
-			int Append, int Resume);
+			int Append, int Resume, const std::function<int()> &TakeSource);
 
 	int DeleteAfterMove(const wchar_t *Name, DWORD Attr);
 	void SetDestDizPath(const wchar_t *DestPath);

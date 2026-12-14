@@ -32,6 +32,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "headers.hpp"
+#include "NativeFileOperations.hpp"
 
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -139,9 +140,21 @@ bool File::Open(LPCWSTR Object, DWORD DesiredAccess, DWORD ShareMode, const DWOR
 	return Handle != INVALID_HANDLE_VALUE;
 }
 
+bool File::AdoptLocalDescriptor(int fd)
+{
+	Close();
+	Handle = AdoptLocalFileDescriptor(fd);
+	return Opened();
+}
+
 bool File::Read(LPVOID Buffer, DWORD NumberOfBytesToRead, LPDWORD NumberOfBytesRead, LPOVERLAPPED Overlapped)
 {
 	return WINPORT(ReadFile)(Handle, Buffer, NumberOfBytesToRead, NumberOfBytesRead, Overlapped) != FALSE;
+}
+
+bool File::ReadWithEnd(LPVOID buffer, DWORD size, LPDWORD bytesRead, bool &atEnd)
+{
+	return ReadFileWithEnd(Handle, buffer, size, bytesRead, atEnd) != FALSE;
 }
 
 bool File::Write(LPCVOID Buffer, DWORD NumberOfBytesToWrite, LPDWORD NumberOfBytesWritten,

@@ -1,11 +1,14 @@
 #include <string>
 #include <locale>
-#include <set>
+#include <unordered_map>
 #include <vector>
 #include <array>
 #include <algorithm>
+#include <atomic>
 #include <iostream>
 #include <fstream>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <utils.h>
 #include <dirent.h>
@@ -17,8 +20,22 @@
 #include "WinPort.h"
 #include "WinPortHandle.h"
 #include "PathHelpers.h"
+#include "NativeFileOperations.hpp"
 #include "sudo.h"
+#include "sudo/sudo_client_api.hpp"
 #include <os_call.hpp>
+#ifdef WINPORT_HAVE_GETATTRLISTBULK
+#include "DarwinDirReader.hpp"
+#endif
+
+#ifdef TESTING
+static std::atomic<DirectoryReadHook> g_directory_read_hook{nullptr};
+
+void SetDirectoryReadHook(DirectoryReadHook hook)
+{
+	g_directory_read_hook.store(hook);
+}
+#endif
 
 template <class CHAR_T>
 	static DWORD EvaluateAttributesT(uint32_t unix_mode, const CHAR_T *name)
@@ -81,7 +98,12 @@ extern "C"
 
 		virtual bool Cleanup() noexcept
 		{
-			bool out = (fd == -1 || os_call_int(sdc_close, fd) == 0);
+#ifdef __linux__
+			// Linux releases the descriptor even if close reports EINTR.
+			const bool out = fd == -1 || sdc_close(fd) == 0;
+#else
+			const bool out = fd == -1 || os_call_int(sdc_close, fd) == 0;
+#endif
 			if (!out) {
 				ErrnoSaver es;
 				fprintf(stderr, "WinPortHandleFile: error %u closing fd %d\n", es.Get(), fd);
@@ -93,6 +115,17 @@ extern "C"
 
 	};
 
+	extern "C++" HANDLE AdoptLocalFileDescriptor(int fd)
+	{
+		if (fd < 0)
+			return INVALID_HANDLE_VALUE;
+		auto *wph = new(std::nothrow) WinPortHandleFile(fd);
+		if (!wph) {
+			sdc_close(fd);
+			return INVALID_HANDLE_VALUE;
+		}
+		return wph->Register();
+	}
 
 
 
@@ -214,13 +247,7 @@ extern "C"
 			}
 		}*/
 
-		auto *wph = new(std::nothrow) WinPortHandleFile(r);
-		if (!wph) {
-			sdc_close(r);
-			return INVALID_HANDLE_VALUE;
-		}
-
-		return wph->Register();
+		return AdoptLocalFileDescriptor(r);
 	}
 
 	BOOL WINPORT(MoveFile)(LPCWSTR ExistingFileName, LPCWSTR NewFileName )
@@ -307,17 +334,15 @@ extern "C"
 		return sz64.LowPart;
 	}
 
-	BOOL WINPORT(ReadFile)( HANDLE hFile, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
-		LPDWORD lpNumberOfBytesRead, LPOVERLAPPED lpOverlapped)
+	static BOOL ReadFileImpl(HANDLE hFile, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
+		LPDWORD lpNumberOfBytesRead, bool *atEnd)
 	{
+		if (atEnd)
+			*atEnd = false;
 		AutoWinPortHandle<WinPortHandleFile> wph(hFile);
 		if (UNLIKELY(!wph)) {
 			return FALSE;
 		}
-		if (UNLIKELY(lpOverlapped)) {
-			fprintf(stderr, "WINPORT(ReadFile) with lpOverlapped\n");
-		}
-
 		ssize_t done = 0, remain = nNumberOfBytesToRead;
 		for (;;) {
 			if (!remain) break;
@@ -340,19 +365,34 @@ extern "C"
 				}
 				break;
 			}
-			if (!r) break;
+			if (!r) {
+				if (atEnd)
+					*atEnd = true;
+				break;
+			}
 			lpBuffer = (char *)lpBuffer + r;
 			remain-= r;
 			done+= r;
 		}
-
-		//if (r!=nNumberOfBytesToRead && IsDebuggerPresent()) DebugBreak();
 
 		if (lpNumberOfBytesRead)
 			*lpNumberOfBytesRead = done;
 
 		return TRUE;
 
+	}
+
+	BOOL WINPORT(ReadFile)(HANDLE hFile, LPVOID lpBuffer, DWORD nNumberOfBytesToRead,
+		LPDWORD lpNumberOfBytesRead, LPOVERLAPPED lpOverlapped)
+	{
+		if (UNLIKELY(lpOverlapped))
+			fprintf(stderr, "WINPORT(ReadFile) with lpOverlapped\n");
+		return ReadFileImpl(hFile, lpBuffer, nNumberOfBytesToRead, lpNumberOfBytesRead, nullptr);
+	}
+
+	extern "C++" BOOL ReadFileWithEnd(HANDLE handle, LPVOID buffer, DWORD size, LPDWORD bytesRead, bool &atEnd)
+	{
+		return ReadFileImpl(handle, buffer, size, bytesRead, &atEnd);
 	}
 
 	BOOL WINPORT(WriteFile)( HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
@@ -557,6 +597,34 @@ extern "C"
 		return EvaluateAttributesT(unix_mode, PointToNamePart(pathname));
 	}
 
+	static DWORD FindAttributes(const struct stat &s, const char *name)
+	{
+		DWORD attr = EvaluateAttributesT(s.st_mode, name);
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__DragonFly__)
+		if (s.st_flags & UF_HIDDEN)
+			attr|= FILE_ATTRIBUTE_HIDDEN;
+#endif
+		return attr;
+	}
+
+	static void FillFindData(const struct stat &s, DWORD attr, WIN32_FIND_DATAW &wfd)
+	{
+		WINPORT(FileTime_UnixToWin32)(s.st_ctim, &wfd.ftCreationTime);
+		WINPORT(FileTime_UnixToWin32)(s.st_atim, &wfd.ftLastAccessTime);
+		WINPORT(FileTime_UnixToWin32)(s.st_mtim, &wfd.ftLastWriteTime);
+		wfd.UnixOwner = s.st_uid;
+		wfd.UnixGroup = s.st_gid;
+		wfd.UnixDevice = s.st_dev;
+		wfd.UnixNode = s.st_ino;
+		wfd.nPhysicalSize = static_cast<DWORD64>(s.st_blocks) * 512;
+		wfd.nFileSize = s.st_size;
+		wfd.dwFileAttributes = attr;
+		wfd.dwUnixMode = s.st_mode;
+		wfd.nHardLinks = s.st_nlink;
+		wfd.nBlockSize = s.st_blksize;
+	}
+
+	extern "C++" {
 	class Statocaster
 	{
 		struct stat _st_dst;
@@ -570,21 +638,18 @@ extern "C"
 		}
 
 	public:
-		Statocaster(const char *pathname, const char *name = nullptr)
+		template<typename Lookup>
+		Statocaster(Lookup lookup, const char *name)
 		{
-			if (os_call_int(sdc_lstat, pathname, &_st_lnk) < 0) {
+			if (lookup(&_st_lnk, false) < 0) {
 				_attr = INVALID_FILE_ATTRIBUTES;
 				return;
-			}
-
-			if (!name) {
-				name = PointToNamePart(pathname);
 			}
 
 			if ((_st_lnk.st_mode & S_IFMT) != S_IFLNK) {
 				_attr = 0;
 
-			} else if (os_call_int(sdc_stat, pathname, &_st_dst) < 0) {
+			} else if (lookup(&_st_dst, true) < 0) {
 				_attr = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_BROKEN;
 				_st_lnk.st_size = 0;
 
@@ -592,13 +657,14 @@ extern "C"
 				_attr = FILE_ATTRIBUTE_REPARSE_POINT;
 			}
 
-#if defined(__APPLE__) || defined(__FreeBSD__)  || defined(__DragonFly__)
-			if (DereferencedStat().st_flags & UF_HIDDEN) { // chflags hidden FILENAME
-				_attr|= FILE_ATTRIBUTE_HIDDEN;
-			}
-#endif
-			_attr|= EvaluateAttributesT(DereferencedStat().st_mode, name);
+			_attr|= FindAttributes(DereferencedStat(), name);
 		}
+
+		Statocaster(const char *pathname, const char *name = nullptr)
+			: Statocaster([pathname](struct stat *st, bool follow) {
+				return os_call_int(follow ? sdc_stat : sdc_lstat, pathname, st);
+			}, name ? name : PointToNamePart(pathname))
+		{}
 
 		inline DWORD Attributes() const
 		{
@@ -611,24 +677,11 @@ extern "C"
 				return false;
 			}
 
-			const auto &s = DereferencedStat();
-
-			WINPORT(FileTime_UnixToWin32)(s.st_ctim, &wfd->ftCreationTime);
-			WINPORT(FileTime_UnixToWin32)(s.st_atim, &wfd->ftLastAccessTime);
-			WINPORT(FileTime_UnixToWin32)(s.st_mtim, &wfd->ftLastWriteTime);
-			wfd->UnixOwner = s.st_uid;
-			wfd->UnixGroup = s.st_gid;
-			wfd->UnixDevice = s.st_dev;
-			wfd->UnixNode = s.st_ino;
-			wfd->nPhysicalSize = ((DWORD64)s.st_blocks) * 512; // _st_lnk
-			wfd->nFileSize = (DWORD64)s.st_size;
-			wfd->dwFileAttributes = _attr;
-			wfd->dwUnixMode = s.st_mode;
-			wfd->nHardLinks = (DWORD)s.st_nlink;
-			wfd->nBlockSize = (DWORD)s.st_blksize;
+			FillFindData(DereferencedStat(), _attr, *wfd);
 			return true;
 		}
 	};
+	}
 
 	DWORD WINPORT(GetFileAttributes)(LPCWSTR lpFileName)
 	{
@@ -715,8 +768,31 @@ extern "C"
 				_root.resize(_root.size()-1);
 			_d = os_call_pv<DIR>(sdc_opendir, _root.c_str());
 			if (!_d) {
+				ErrnoSaver saved;
 				fprintf(stderr, "opendir failed on %s\n", _root.c_str());
+				return;
 			}
+#ifdef TESTING
+			const char *test = getenv("FAR2L_TEST_ENUMERATION");
+			if (test && strcmp(test, "legacy") == 0)
+				return;
+			const char *failDirectory = getenv("FAR2L_TEST_ENUMERATION_FAIL_DIRECTORY");
+			_testFailLater = test && strcmp(test, "posix-fail-later") == 0 && failDirectory
+					&& _root == failDirectory;
+#endif
+#ifdef WINPORT_HAVE_DIRFD_FSTATAT
+			_dirfd = Sudo::LocalDirFd(_d);
+#endif
+#ifdef WINPORT_HAVE_GETATTRLISTBULK
+			if (_dirfd >= 0 && (_flags & FIND_FILE_FLAG_ALLOW_UNORDERED) != 0
+					&& (_flags & FIND_FILE_FLAG_NO_CUR_UP) != 0 && _mask.empty()) {
+#ifdef TESTING
+				if (test && strcmp(test, "posix") == 0)
+					return;
+#endif
+				_bulk = DarwinDirReader::Open(_dirfd);
+			}
+#endif
 		}
 
 		~UnixFindFile()
@@ -729,15 +805,52 @@ extern "C"
 			return (_d != NULL);
 		}
 
+		bool Next(LPWIN32_FIND_DATAW data)
+		{
+			std::lock_guard<std::mutex> lock(_readMutex);
+			if (_closed.load()) {
+				WINPORT(SetLastError)(ERROR_INVALID_HANDLE);
+				return false;
+			}
+			return Iterate(data);
+		}
+
+		void Close() { _closed.store(true); }
+
 		bool Iterate(LPWIN32_FIND_DATAW lpFindFileData)
 		{
+#ifdef TESTING
+			if (const auto hook = g_directory_read_hook.load())
+				hook(_root.c_str());
+			if (_testFailLater && _testCalls++ != 0) {
+				errno = EIO;
+				return false;
+			}
+#endif
+#ifdef WINPORT_HAVE_GETATTRLISTBULK
+			if (_bulk) {
+				DarwinDirReader::Entry entry;
+				while (_bulk->Next(entry)) {
+					if (MatchName(entry.name) && MatchAttributesAndFillWFD(entry.name, lpFindFileData,
+							entry.type, entry.hasStat ? &entry.metadata : nullptr)) {
+						_bulkDelivered = true;
+						return true;
+					}
+				}
+				if (!errno || _bulkDelivered)
+					return false;
+				// No record was delivered yet. The POSIX stream has an
+				// independent offset and can start at the beginning.
+				_bulk.reset();
+			}
+#endif
 			struct dirent *de;
 			for (;;) {
 				if (!_d)
 					return false;
 
 				errno = 0;
-				de = os_call_pv<struct dirent>(sdc_readdir, _d);
+				de = os_call_pv<struct dirent>(_dirfd >= 0 ? readdir : sdc_readdir, _d);
 				if (!de)
 					return false;
 
@@ -754,6 +867,16 @@ extern "C"
 						case DT_SOCK: hint_mode_type = S_IFSOCK; break;
 						default: hint_mode_type = 0;
 					}
+					if (hint_mode_type == S_IFREG && _dirfd >= 0
+							&& (_flags & FIND_FILE_FLAG_REGULAR_NAMES) != 0) {
+						ZeroFillWFD(lpFindFileData);
+						lpFindFileData->dwUnixMode = S_IFREG;
+						lpFindFileData->dwFileAttributes = FILE_ATTRIBUTE_ARCHIVE;
+						if (de->d_name[0] == '.')
+							lpFindFileData->dwFileAttributes|= FILE_ATTRIBUTE_HIDDEN;
+						FillFindName(de->d_name, lpFindFileData);
+						return true;
+					}
 					if (MatchAttributesAndFillWFD(de->d_name, lpFindFileData, hint_mode_type))
 #else
 				if (MatchName(de->d_name) ) {
@@ -765,6 +888,12 @@ extern "C"
 		}
 
 	private:
+		void FillFindName(const char *name, LPWIN32_FIND_DATAW wfd)
+		{
+			MB2Wide(name, _tmp.wide_name);
+			wcsncpy(wfd->cFileName, _tmp.wide_name.c_str(), MAX_NAME);
+		}
+
 		void ZeroFillWFD(LPWIN32_FIND_DATAW wfd)
 		{
 			memset(&wfd->ftLastWriteTime, 0, sizeof(wfd->ftLastWriteTime));
@@ -783,23 +912,42 @@ extern "C"
 			wfd->cFileName[0] = 0;
 		}
 
-		bool MatchAttributesAndFillWFD(const char *name, LPWIN32_FIND_DATAW wfd, mode_t hint_mode_type = 0)
+		int LookupEntry(const char *name, struct stat *st, bool follow)
 		{
+#ifdef WINPORT_HAVE_DIRFD_FSTATAT
+			if (_dirfd >= 0) {
+				const auto flags = follow ? 0 : AT_SYMLINK_NOFOLLOW;
+				const int rc = os_call_int(fstatat, _dirfd, name, st, flags);
+				if (rc == 0 || (errno != EACCES && errno != EPERM
+						&& errno != ENOSYS && errno != ENOTSUP))
+					return rc;
+				// Let the existing path handle requests that require sudo.
+			}
+#endif
 			_tmp.path = _root;
 			if (_tmp.path.empty() || _tmp.path.back() != GOOD_SLASH)
 				_tmp.path+= GOOD_SLASH;
 			_tmp.path+= name;
+			return os_call_int(follow ? sdc_stat : sdc_lstat, _tmp.path.c_str(), st);
+		}
 
-			SudoSilentQueryRegion ssqr(hint_mode_type !=0 && (_flags & FIND_FILE_FLAG_NOT_ANNOYING) != 0);
-			if (!Statocaster(_tmp.path.c_str(), name).FillWFD(wfd)) {
-				fprintf(stderr, "UnixFindFile: errno=%u hmt=0%o on '%s'\n",
-					errno, hint_mode_type, _tmp.path.c_str());
-				ZeroFillWFD(wfd);
-				wfd->dwFileAttributes = FILE_ATTRIBUTE_BROKEN | EvaluateAttributesT(hint_mode_type, name);
+		bool MatchAttributesAndFillWFD(const char *name, LPWIN32_FIND_DATAW wfd, mode_t hint_mode_type = 0,
+				const struct stat *metadata = nullptr)
+		{
+			if (metadata) {
+				FillFindData(*metadata, FindAttributes(*metadata, name), *wfd);
+			} else {
+				SudoSilentQueryRegion ssqr(hint_mode_type != 0 && (_flags & FIND_FILE_FLAG_NOT_ANNOYING) != 0);
+				Statocaster stat([&](struct stat *st, bool follow) { return LookupEntry(name, st, follow); }, name);
+				if (!stat.FillWFD(wfd)) {
+					fprintf(stderr, "UnixFindFile: errno=%u hmt=0%o on '%s/%s'\n",
+							errno, hint_mode_type, _root.c_str(), name);
+					ZeroFillWFD(wfd);
+					wfd->dwFileAttributes = FILE_ATTRIBUTE_BROKEN | EvaluateAttributesT(hint_mode_type, name);
+				}
 			}
 
-			MB2Wide(name, _tmp.wide_name);
-			wcsncpy(wfd->cFileName, _tmp.wide_name.c_str(), MAX_NAME);
+			FillFindName(name, wfd);
 
 			const DWORD attrs = wfd->dwFileAttributes;
 			if ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
@@ -845,6 +993,15 @@ extern "C"
 		}
 
 		DIR *_d = nullptr;
+		int _dirfd = -1; // borrowed from a proven local stream
+#ifdef TESTING
+		bool _testFailLater = false;
+		size_t _testCalls = 0;
+#endif
+#ifdef WINPORT_HAVE_GETATTRLISTBULK
+		std::unique_ptr<DarwinDirReader> _bulk;
+		bool _bulkDelivered = false;
+#endif
 
 #ifndef __HAIKU__
 		bool PreMatchDType(unsigned char d_type)
@@ -868,11 +1025,19 @@ extern "C"
 		std::string _root;
 		std::string _mask;
 		DWORD _flags = 0;
+		std::mutex _readMutex;
+		std::atomic<bool> _closed{false};
 	};
 
-	struct UnixFindFiles : std::set<UnixFindFile *>, std::mutex
+	struct UnixFindFiles
 	{
-	} g_unix_find_files;
+		std::mutex mutex;
+		std::unordered_map<HANDLE, std::shared_ptr<UnixFindFile>> cursors;
+		uintptr_t nextHandle = 1;
+	};
+	// FindClose releases live handles. Avoid directory I/O from a static destructor
+	// after the sudo client and other WinPort services may have shut down.
+	static auto &g_unix_find_files = *new UnixFindFiles;
 
 	static volatile int g_unix_found_file_dummy = 0xfeedd00d;
 
@@ -911,24 +1076,35 @@ extern "C"
 		}
 
 
-		UnixFindFile *uff = new UnixFindFile(root, mask, dwFlags);
-		if (!uff->IsOpened()) {
-			ErrnoSaver es;
-			delete uff;
+		auto cursor = std::make_shared<UnixFindFile>(root, mask, dwFlags);
+		if (!cursor->IsOpened())
+			return INVALID_HANDLE_VALUE;
+
+		if (!cursor->Iterate(lpFindFileData)) {
+			const int error = errno;
+			cursor.reset();
+			WINPORT(SetLastError)(error ? error : ERROR_FILE_NOT_FOUND);
 			return INVALID_HANDLE_VALUE;
 		}
 
-		if (!uff->Iterate(lpFindFileData)) {
-			//WINPORT(TranslateErrno)();
-			delete uff;
-			//fprintf(stderr, "find mask: %s (for %ls) FAILED\n", mask.c_str(), lpFileName);
-			WINPORT(SetLastError)(ERROR_FILE_NOT_FOUND);
-			return INVALID_HANDLE_VALUE;
+		HANDLE handle = INVALID_HANDLE_VALUE;
+		{
+			std::lock_guard<std::mutex> lock(g_unix_find_files.mutex);
+			// These values are only used as registry keys. Avoid reusing a handle
+			// when its former cursor may still be finishing a read.
+			auto &next = g_unix_find_files.nextHandle;
+			if (next == reinterpret_cast<uintptr_t>(&g_unix_found_file_dummy))
+				++next;
+			if (next != std::numeric_limits<uintptr_t>::max()) {
+				handle = reinterpret_cast<HANDLE>(next++);
+				g_unix_find_files.cursors.emplace(handle, cursor);
+			}
 		}
-		//fprintf(stderr, "find mask: %s (for %ls) - %ls", mask.c_str(), lpFileName, lpFindFileData->cFileName);
-		std::lock_guard<std::mutex> lock(g_unix_find_files);
-		g_unix_find_files.insert(uff);
-		return (HANDLE)uff;
+		if (handle == INVALID_HANDLE_VALUE) {
+			cursor.reset();
+			WINPORT(SetLastError)(EMFILE);
+		}
+		return handle;
 	}
 
 	WINPORT_DECL(FindFirstFile, HANDLE, (LPCWSTR lpFileName, LPWIN32_FIND_DATAW lpFindFileData))
@@ -938,21 +1114,27 @@ extern "C"
 
 	BOOL WINPORT(FindNextFile)(HANDLE hFindFile, LPWIN32_FIND_DATAW lpFindFileData)
 	{
-		//return ::FindNextFile(hFindFile, lpFindFileData);
-		if (hFindFile == (HANDLE)&g_unix_found_file_dummy)
-			return FALSE;
-		UnixFindFile *uff = (UnixFindFile *)hFindFile;
-		std::lock_guard<std::mutex> lock(g_unix_find_files);
-		if (g_unix_find_files.find(uff)==g_unix_find_files.end())
-			return FALSE;
-
-		if (!uff->Iterate(lpFindFileData)) {
+		if (hFindFile == (HANDLE)&g_unix_found_file_dummy) {
 			WINPORT(SetLastError)(ERROR_NO_MORE_FILES);
 			return FALSE;
 		}
-		//fprintf(stderr, "FindNextFile - %ls\n", lpFindFileData->cFileName);
+		std::shared_ptr<UnixFindFile> cursor;
+		{
+			std::lock_guard<std::mutex> lock(g_unix_find_files.mutex);
+			const auto found = g_unix_find_files.cursors.find(hFindFile);
+			if (found == g_unix_find_files.cursors.end()) {
+				WINPORT(SetLastError)(ERROR_INVALID_HANDLE);
+				return FALSE;
+			}
+			cursor = found->second;
+		}
 
-
+		if (!cursor->Next(lpFindFileData)) {
+			const int error = errno;
+			cursor.reset();
+			WINPORT(SetLastError)(error ? error : ERROR_NO_MORE_FILES);
+			return FALSE;
+		}
 		return TRUE;
 	}
 
@@ -962,14 +1144,17 @@ extern "C"
 		if (hFindFile == (HANDLE)&g_unix_found_file_dummy)
 			return TRUE;
 
-		UnixFindFile *uff = (UnixFindFile *)hFindFile;
+		std::shared_ptr<UnixFindFile> cursor;
 		{
-			std::lock_guard<std::mutex> lock(g_unix_find_files);
-			if (g_unix_find_files.erase(uff)==0)
+			std::lock_guard<std::mutex> lock(g_unix_find_files.mutex);
+			const auto found = g_unix_find_files.cursors.find(hFindFile);
+			if (found == g_unix_find_files.cursors.end())
 				return FALSE;
+			cursor = std::move(found->second);
+			cursor->Close();
+			g_unix_find_files.cursors.erase(found);
 		}
 
-		delete uff;
 		return TRUE;
 	}
 

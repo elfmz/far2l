@@ -61,13 +61,17 @@ enum
 	FSCANTREE_NOFILES          = 0x00020000,	// Don't return files
 	FSCANTREE_NODEVICES        = 0x00040000,	// Don't return devices
 	FSCANTREE_NOLINKS          = 0x00080000,	// Don't return symlinks
-	FSCANTREE_CASE_INSENSITIVE = 0x00100000		// Currently affects only english characters
+	FSCANTREE_CASE_INSENSITIVE = 0x00100000,		// Currently affects only english characters
+	FSCANTREE_ALLOW_UNORDERED  = 0x00200000,
+	FSCANTREE_REGULAR_NAMES    = 0x00400000,
+	FSCANTREE_STOP_ON_ERROR    = 0x00800000
 };
 
 class ScanTree
 {
 	BitFlags Flags;
 	int MaxDepth = -1;
+	int EnumerationError = 0;
 	std::wstring strFindPath;
 	std::wstring strFindMask;
 	FileMasksProcessor fmpExclSubTree;
@@ -79,8 +83,9 @@ class ScanTree
 		uint64_t UnixDevice{};
 		uint64_t UnixNode{};
 		bool InsideSymlink = false;
+		int Error = 0;
 
-		bool GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst);
+		bool GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst, bool StopOnError);
 	};
 	std::list<ScanDir> ScanDirStack;
 
@@ -104,4 +109,5 @@ public:
 	bool IsDirSearchDone() const { return Flags.Check(FSCANTREE_SECONDDIRNAME); };
 	bool IsInsideSymlink() const { return !ScanDirStack.empty() && ScanDirStack.back().InsideSymlink; };
 	bool IsSymlinksScanEnabled() const { return Flags.Check(FSCANTREE_SCANSYMLINK); }
+	int GetEnumerationError() const { return EnumerationError; }
 };

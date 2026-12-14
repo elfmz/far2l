@@ -52,6 +52,8 @@
 #define FIND_FILE_FLAG_NO_CUR_UP	0x10 //skip virtual . and ..
 #define FIND_FILE_FLAG_CASE_INSENSITIVE	0x1000 //currently affects only english characters
 #define FIND_FILE_FLAG_NOT_ANNOYING	0x2000 //avoid sudo prompt if can't query some not very important information without it
+#define FIND_FILE_FLAG_ALLOW_UNORDERED	0x4000 // internal panel hint, permits Darwin bulk enumeration
+#define FIND_FILE_FLAG_REGULAR_NAMES	0x8000 // internal: regular leaf names and types suffice
 
 #ifdef __cplusplus
 extern "C" {

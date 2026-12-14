@@ -183,6 +183,9 @@ private:
 	FARString strPluginDizName;
 	FARString strFailedReadDir;
 	ListDataVec ListData;
+#ifdef __APPLE__
+	bool MayHaveUnorderedEntries = false;
+#endif
 	std::map<std::wstring, FARString> SymlinksCache;
 	HANDLE hPlugin;
 	DList<PrevDataItem *> PrevDataList;

@@ -73,7 +73,8 @@ enum DeletionResult
 };
 
 static void ShellDeleteMsg(const wchar_t *Name, bool Wipe, int Percent);
-static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin);
+static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin,
+		bool absoluteLeaf = false);
 static DeletionResult ERemoveDirectory(const wchar_t *Name, bool Wipe);
 static DeletionResult RemoveToRecycleBin(const wchar_t *Name);
 static bool WipeFile(const wchar_t *Name);
@@ -189,7 +190,9 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 		ScanTree ScTree(TRUE, TRUE, FALSE);
 		FARString strSelFullName = PanelItemFullName(SrcPanel, strSelName);
 
-		ScTree.SetFindPath(strSelFullName, L"*", 0);
+		const bool direct = !Wipe && IsLocalPath(strSelFullName);
+		const DWORD scanFlags = direct ? FSCANTREE_REGULAR_NAMES | FSCANTREE_STOP_ON_ERROR : 0;
+		ScTree.SetFindPath(strSelFullName, L"*", scanFlags);
 		FAR_FIND_DATA_EX FindData;
 		FARString strFullName;
 		while (ScTree.GetNextName(&FindData, strFullName)) {
@@ -203,7 +206,8 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 					if (DR == DELETE_SKIP)
 						ScTree.SkipDir();
 				} else {
-					if (FindData.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+					if ((FindData.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT))
+							== FILE_ATTRIBUTE_READONLY)
 						apiMakeWritable(strFullName);
 
 					DR = ERemoveDirectory(strFullName, Wipe);
@@ -212,7 +216,7 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 						TreeList::DelTreeName(strFullName);
 				}
 			} else
-				DR = ShellRemoveFile(strFullName, Wipe, Opt_DeleteToRecycleBin);
+				DR = ShellRemoveFile(strFullName, Wipe, Opt_DeleteToRecycleBin, direct);
 
 			if (DR == DELETE_CANCEL)
 				return DELETE_CANCEL;
@@ -220,9 +224,14 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 			if (DR == DELETE_SUCCESS && UpdateDiz)
 				SrcPanel->DeleteDiz(strFullName);
 		}
+		if (const int error = ScTree.GetEnumerationError()) {
+			WINPORT(SetLastError)(error);
+			Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotDeleteFolder, strSelFullName, Msg::Ok);
+			return DELETE_CANCEL;
+		}
 	}
 
-	if (FileAttr & FILE_ATTRIBUTE_READONLY)
+	if (!DirSymLink && (FileAttr & FILE_ATTRIBUTE_READONLY))
 		apiMakeWritable(strSelName);
 
 	/*
@@ -552,7 +561,7 @@ AskDeleteReadOnly::AskDeleteReadOnly(const wchar_t *Name, bool Wipe)
 	// return(DELETE_YES);
 }
 
-static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin)
+static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin, bool absoluteLeaf)
 {
 	ProcessedItems++;
 	int MsgCode = 0;
@@ -562,7 +571,10 @@ static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_De
 		below will malfunction if current directory requires sudo
 	*/
 	FARString strFullName;
-	ConvertNameToFull(Name, strFullName);
+	if (absoluteLeaf)
+		strFullName = Name;
+	else
+		ConvertNameToFull(Name, strFullName);
 
 	if (Wipe || Opt_DeleteToRecycleBin) {
 		/*
@@ -630,14 +642,20 @@ static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_De
 			*/
 			const std::string &mbFullName = strFullName.GetMB();
 			if (!AskDeleteRO) {
-				if (remove(mbFullName.c_str()) == 0 || errno == ENOENT) {
+				if ((absoluteLeaf ? unlink : remove)(mbFullName.c_str()) == 0 || errno == ENOENT) {
 					break;
 				}
-				AskDeleteRO.reset(new AskDeleteReadOnly(strFullName, Wipe));
-				if (AskDeleteRO->Choice() != DELETE_YES)
-					return AskDeleteRO->Choice();
+				// A stale leaf must never make a directory or a link target
+				// writable while recovering from a failed unlink.
+				struct stat st{};
+				if (!absoluteLeaf || (sdc_lstat(mbFullName.c_str(), &st) == 0
+						&& !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode))) {
+					AskDeleteRO.reset(new AskDeleteReadOnly(strFullName, Wipe));
+					if (AskDeleteRO->Choice() != DELETE_YES)
+						return AskDeleteRO->Choice();
+				}
 			}
-			if (sdc_remove(mbFullName.c_str()) == 0 || errno == ENOENT) {
+			if ((absoluteLeaf ? sdc_unlink : sdc_remove)(mbFullName.c_str()) == 0 || errno == ENOENT) {
 				break;
 			}
 		} else {

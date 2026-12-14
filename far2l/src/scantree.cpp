@@ -59,6 +59,7 @@ void ScanTree::SetFindPath(const wchar_t *Path, const wchar_t *Mask, const DWORD
 	}
 
 	ScanDirStack.clear();
+	EnumerationError = 0;
 
 	if (strFindPath != WGOOD_SLASH) {
 		DeleteEndSlash(strFindPath);
@@ -142,6 +143,10 @@ void ScanTree::StartEnumSubdir()
 		WinPortFindFlags|= FIND_FILE_FLAG_NO_DEVICES;
 	if (Flags.Check(FSCANTREE_CASE_INSENSITIVE))
 		WinPortFindFlags|= FIND_FILE_FLAG_CASE_INSENSITIVE;
+	if (Flags.Check(FSCANTREE_ALLOW_UNORDERED))
+		WinPortFindFlags|= FIND_FILE_FLAG_ALLOW_UNORDERED;
+	if (Flags.Check(FSCANTREE_REGULAR_NAMES))
+		WinPortFindFlags|= FIND_FILE_FLAG_REGULAR_NAMES;
 
 	strFindPath+= L'*';		// append temporary asterisk
 
@@ -164,12 +169,17 @@ void ScanTree::LeaveSubdir()
 		fprintf(stderr, "ScanTree::LeaveSubdir() invoked on empty stack!\n");
 }
 
-bool ScanTree::ScanDir::GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst)
+bool ScanTree::ScanDir::GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst, bool StopOnError)
 {
 	if (Enumer)
 		for (;;) {
 			if (!Enumer->Get(*fdata)) {
+				const int error = errno;
 				Enumer.reset();
+				if (StopOnError && error && error != ERROR_NO_MORE_FILES && error != ERROR_FILE_NOT_FOUND) {
+					Error = error;
+					return false;
+				}
 				break;
 			}
 			if (!FilesFirst || (fdata->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
@@ -192,10 +202,14 @@ bool ScanTree::GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName, cons
 	Flags.Clear(FSCANTREE_SECONDDIRNAME);
 
 	for (;;) {
-		if (ScanDirStack.empty())
+		if (ScanDirStack.empty() || EnumerationError)
 			return false;
 
-		if (!ScanDirStack.back().GetNext(fdata, Flags.Check(FSCANTREE_FILESFIRST))) {
+		if (!ScanDirStack.back().GetNext(fdata, Flags.Check(FSCANTREE_FILESFIRST),
+				Flags.Check(FSCANTREE_STOP_ON_ERROR))) {
+			EnumerationError = ScanDirStack.back().Error;
+			if (EnumerationError)
+				return false;
 			if (!Flags.Check(FSCANTREE_RETUPDIR) || ScanDirStack.size() == 1) {
 				LeaveSubdir();
 				continue;

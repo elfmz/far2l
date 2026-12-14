@@ -3,6 +3,36 @@ To run tests execute ./far2l-smoke-run.sh with argument - path to far2l which wa
 Example: `./far2l-smoke-run.sh ../../far2l.build/install/far2l`  
 Note: if provided far2l is built without testing support this will stuck for a while and fail then.
 
+## Directory enumeration
+
+With `-DTESTING=YES`, build and run the WinPort metadata and fallback checks. The test target is available on systems with `dirfd` and `fstatat`.
+
+```sh
+cmake --build _build --target WinPortDirectoryTest
+./_build/WinPort/WinPortDirectoryTest
+```
+
+The test can also compare enumeration of an existing directory, for example `WinPortDirectoryTest /dev`. This form only reads the directory. Changes to live files between reference scans can affect the comparison.
+
+To compare opening a directory in far2l, pass two binaries built with the same options. The script starts in the parent directory and measures from Enter to the first render of the populated panel. It reports the first entry separately and computes each median from its subsequent openings. The directory is created before measurement, so this is a warm-cache comparison.
+
+```sh
+python3 WinPort/tests/BenchmarkDirectoryOpen.py /path/to/baseline/far2l /path/to/candidate/far2l
+```
+
+Use `--entries` and `--dirs-percent` to change the listing. In a testing build, `--candidate-mode posix` forces the candidate to use `readdir` with `fstatat`. Use `--candidate-mode bulk-fail-first` to exercise fallback from the initial Darwin batch. The benchmark uses Python 3 and a Unix PTY.
+
+## File operations
+
+The operation benchmark runs the F5, F6 and F8 commands through far2l in an isolated profile. It times each operation until the changed panel is drawn, then verifies filesystem results outside the timer. F6 uses the “copy links as is” option. F8 uses direct deletion with confirmations disabled. Run the program on disposable test storage with sufficient free space.
+
+```sh
+python3 WinPort/tests/BenchmarkFileOperations.py /path/to/baseline/far2l /path/to/candidate/far2l
+python3 WinPort/tests/BenchmarkFileOperations.py /path/to/baseline/far2l /path/to/candidate/far2l --sparse
+```
+
+Use `--operation F5 --reuse-source` to keep one source tree across ordinary small-file copy runs. The sparse scenario verifies the full logical data and checks the physical allocation after copying.
+
 ## How to write tests
 Actual tests written in JS and located under tests directory. They can use predefined functions described below to perform some actions.  
 Add your test as .js file with numbered name prefix, that number defines execution order as tests executed in alphabetical order.  
@@ -314,10 +344,8 @@ Aborts execution in case of failure unless in calm mode.
 `HashPath(path string, hash_data bool, hash_name bool, hash_link bool, hash_mode bool, hash_times bool) string`
 `HashPathes(pathes []string, hash_data bool, hash_name bool, hash_link bool, hash_mode bool, hash_times bool) string`
 
-Hashes FS objects at given pathes or single path, returning hash that unique identifies contained objects. If there're directories - they're recursively traversed.  
-Hash optionally affected by files data, names, mode and times.  
-Thus this function allows to easily check if there're changes in file(s)  
-In case of any IO error - error text included into hashing result.
+Hashes the object types in one or more trees, optionally including relative names, contents, modes and modification times with one-second precision. The names of the supplied roots are ignored. Directory entries are walked in lexical order, and the walk does not descend through symbolic links. With `hash_link` enabled, a symlink is hashed as a link and `hash_data` includes its target text. Otherwise metadata and file contents come from its target.
+An I/O error fails the check and produces an empty result in calm mode.
 
 ---------------------------------------------------------
 `CheckFilesDataSame(path1 string, path2 string) bool`

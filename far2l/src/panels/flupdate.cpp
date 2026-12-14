@@ -33,6 +33,12 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "headers.hpp"
 
+#include <algorithm>
+#ifdef TESTING
+#include <chrono>
+#include <cstdlib>
+#endif
+
 #include "filelist.hpp"
 #include "colors.hpp"
 #include "lang.hpp"
@@ -253,21 +259,47 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 	bool bCurDirRoot = IsLocalRootPath(strCurDir) || IsLocalPrefixRootPath(strCurDir)
 			|| IsLocalVolumeRootPath(strCurDir);
 
-	// BUGBUG!!! // что это?
-	::FindFile Find(L"*", true,
-			CanBeAnnoying ? FIND_FILE_FLAG_NO_CUR_UP
-						: FIND_FILE_FLAG_NO_CUR_UP | FIND_FILE_FLAG_NOT_ANNOYING);
-	DWORD FindErrorCode = ERROR_SUCCESS;
 	bool UseFilter = Filter->IsEnabledOnPanel();
 	bool ReadCustomData = IsColumnDisplayed(CUSTOM_COLUMN0) != 0;
+	DWORD findFlags = FIND_FILE_FLAG_NO_CUR_UP;
+	if (!CanBeAnnoying)
+		findFlags|= FIND_FILE_FLAG_NOT_ANNOYING;
+#ifdef __APPLE__
+	MayHaveUnorderedEntries = SortMode != UNSORTED && !NumericSort && !ReadCustomData
+			&& AnotherPanel->GetMode() != PLUGIN_PANEL;
+	if (MayHaveUnorderedEntries)
+		findFlags|= FIND_FILE_FLAG_ALLOW_UNORDERED;
+#endif
+#ifdef TESTING
+	using ReadClock = std::chrono::steady_clock;
+	const bool profileRead = std::getenv("FAR2L_TEST_PANEL_PROFILE") != nullptr;
+	const auto cursorStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
+	::FindFile Find(L"*", true, findFlags);
+	DWORD FindErrorCode = ERROR_SUCCESS;
+#ifdef TESTING
+	const auto loopStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+	ReadClock::duration cursorReads{};
+#endif
 
 	CachedFileOwnerLookup cached_owners;
 	CachedFileGroupLookup cached_groups;
 
 	DWORD StartTime = WINPORT(GetTickCount)();
 
-	while (Find.Get(fdata)) {
-		FindErrorCode = WINPORT(GetLastError)();
+	for (;;) {
+#ifdef TESTING
+		const auto getStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
+		const bool found = Find.Get(fdata);
+		if (!found)
+			FindErrorCode = WINPORT(GetLastError)();
+#ifdef TESTING
+		if (profileRead)
+			cursorReads += ReadClock::now() - getStart;
+#endif
+		if (!found)
+			break;
 
 		if ((Opt.ShowHidden || !(fdata.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
 				&& (!UseFilter || Filter->FileInFilter(fdata))) {
@@ -359,6 +391,9 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		}
 	}
 
+#ifdef TESTING
+	const auto loopEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (!(FindErrorCode == ERROR_SUCCESS || FindErrorCode == ERROR_NO_MORE_FILES
 				|| FindErrorCode == ERROR_FILE_NOT_FOUND))
 		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::ReadFolderError, Msg::Ok);
@@ -437,14 +472,25 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		}
 	}
 
+#ifdef TESTING
+	const auto highlightStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (Opt.Highlight && !ListData.IsEmpty())
 		CtrlObject->HiFiles->GetHiColor(&ListData[0], ListData.Count(), false, &MarkLM);
+#ifdef TESTING
+	const auto highlightEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
 	CreateChangeNotification(FALSE);
 	CorrectPosition();
 
 	if (KeepSelection || PrevSelFileCount > 0) {
-		MoveSelection(ListData, OldData);
+		// ReadFileNames builds unselected items. Restore old state only when present.
+		const bool has_old_state = std::any_of(OldData.begin(), OldData.end(), [](const FileListItem *item) {
+			return item->Selected || item->PrevSelected || item->ShowFolderSize;
+		});
+		if (has_old_state)
+			MoveSelection(ListData, OldData);
 		OldData.Clear();
 	}
 
@@ -456,7 +502,13 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		ClearSelection();
 	}
 
+#ifdef TESTING
+	const auto sortStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	SortFileList(FALSE);
+#ifdef TESTING
+	const auto sortEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
 	if (CurFile >= ListData.Count() || StrCmp(ListData[CurFile]->strName, strCurName))
 		if (!GoToFile(strCurName) && !strNextCurName.IsEmpty())
@@ -472,6 +524,17 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		SetTitle();
 
 	FarChDir(strSaveDir);	//???
+#ifdef TESTING
+	if (profileRead) {
+		using Microseconds = std::chrono::duration<double, std::micro>;
+		fprintf(stderr, "PanelRead cursor_us=%.0f item_us=%.0f highlight_us=%.0f sort_us=%.0f ready_us=%.0f"
+				" entries=%zu error=%u path=%s\n",
+				Microseconds(loopStart - cursorStart + cursorReads).count(),
+				Microseconds(loopEnd - loopStart - cursorReads).count(), Microseconds(highlightEnd - highlightStart).count(),
+				Microseconds(sortEnd - sortStart).count(), Microseconds(ReadClock::now() - cursorStart).count(),
+				static_cast<size_t>(ListData.Count()), FindErrorCode, strCurDir.GetMB().c_str());
+	}
+#endif
 }
 
 /*

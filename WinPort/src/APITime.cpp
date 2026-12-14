@@ -86,7 +86,10 @@ WINPORT_DECL(FileTime_UnixToWin32, VOID, (struct timespec ts, FILETIME *lpFileTi
 	}
 
 	SYSTEMTIME sys_time = {};
-	TM2Systemtime(&sys_time, gmtime(&tm));
+	struct tm utc{};
+	if (!gmtime_r(&tm, &utc))
+		return;
+	TM2Systemtime(&sys_time, &utc);
 	sys_time.wMilliseconds+= ts.tv_nsec/1000000;
 	WINPORT(SystemTimeToFileTime)(&sys_time, lpFileTime);
 }

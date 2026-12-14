@@ -232,6 +232,17 @@ static inline int compare_weights(int flags, const WCHAR *str1, int len1,
             if (!*str1 || !*str2) break;
         }
 
+        /* An identical code point produces the same weights on both sides.
+         * Skip it only at a character boundary in both strings. */
+        if (!dlen1 && !dlen2 && *str1 == *str2)
+        {
+            str1++;
+            str2++;
+            len1--;
+            len2--;
+            continue;
+        }
+
         if (!dlen1) dlen1 = wine_decompose(0, *str1, dstr1, 4);
         if (!dlen2) dlen2 = wine_decompose(0, *str2, dstr2, 4);
 

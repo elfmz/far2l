@@ -25,7 +25,7 @@
 #define INI_LOCATION InMyConfig("plugins/smartrename/config.ini")
 #define INI_SECTION  "Settings"
 
-#define SMARTRENAME_VERSION L"2.0"
+#define SMARTRENAME_VERSION L"2.0.1"
 
 static PluginStartupInfo g_info;
 static FarStandardFunctions g_fsf;
@@ -89,6 +89,7 @@ struct TemplatePart {
 	std::wstring text;      // Text: литерал; RegexSubst: строка замены
 	std::wregex regex;      // RegexSubst
 	std::regex_constants::match_flag_type fmt = std::regex_constants::format_default;
+	bool sep_dot = false;   // Extension: точка-разделитель из литерала перед [E]
 };
 
 // Разбор sed-выражения s/шаблон/замена/флаги. Разделитель — любой символ после s
@@ -188,9 +189,15 @@ static bool CompileTemplate(const std::wstring &tpl, std::vector<TemplatePart> &
 				else if (m == L'C' || m == L'c')
 					k = TemplatePart::Counter;
 				if (k != TemplatePart::Text) {
-					flush();
 					TemplatePart p;
 					p.kind = k;
+					// точка перед [E] — разделитель расширения, а не литерал:
+					// если расширения нет, она опускается вместе с пустым [E]
+					if (k == TemplatePart::Extension && !lit.empty() && lit.back() == L'.') {
+						lit.pop_back();
+						p.sep_dot = true;
+					}
+					flush();
 					parts.push_back(std::move(p));
 					i += 2;
 					continue;
@@ -211,7 +218,13 @@ static std::wstring ExpandParts(const std::vector<TemplatePart> &parts,
 		switch (p.kind) {
 			case TemplatePart::Text:       out += p.text; break;
 			case TemplatePart::BaseName:   out += base; break;
-			case TemplatePart::Extension:  out += ext; break;
+			case TemplatePart::Extension:
+				if (!ext.empty()) {
+					if (p.sep_dot)
+						out += L'.';
+					out += ext;
+				}
+				break;
 			case TemplatePart::Counter: {
 				std::wstring num = std::to_wstring(number);
 				if (width > (int)num.size())

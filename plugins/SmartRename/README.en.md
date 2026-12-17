@@ -2,7 +2,7 @@
 
 *Русская версия: [README.md](README.md)*
 
-**Version:** 2.0
+**Version:** 2.0.1
 
 Rename files using a template with macros: the old name, the old extension,
 a sequential number with a configurable start value, and a regex substitution
@@ -44,6 +44,9 @@ on the name.
 - `archive.tar.gz` → `[N]` = `archive.tar`, `[E]` = `gz`
 - `Makefile` → `[N]` = `Makefile`, `[E]` = empty
 - `.bashrc` → `[N]` = `.bashrc`, `[E]` = empty (a leading dot is not an extension)
+- With no extension, `[E]` expands to nothing and a dot immediately before
+  `[E]` is dropped: `Makefile` with the template `[N].[E]` stays `Makefile`,
+  with no trailing dot
 
 ### The `[RN]` regex macro
 
@@ -69,6 +72,7 @@ An invalid regular expression produces an error message and no renaming is perfo
 | `[C].[E]` | 7, width 3 | `a.txt`, `b.txt` | `007.txt`, `008.txt` |
 | `[N] ([C]).[E]` | 5 | `song.mp3` | `song (5).mp3` |
 | `prefix_[N].[E]` | — | `doc.odt` | `prefix_doc.odt` |
+| `[N].[E]` | — | `Makefile` | `Makefile` (no trailing dot) |
 | `[RN's/IMG_(\d+)/photo_$1/'].[E]` | — | `IMG_001.jpg` | `photo_001.jpg` |
 | `[RN's/\s+/_/g'].[E]` | — | `my file.txt` | `my_file.txt` |
 | `[RN's/^/prefix_/'].[E]` | — | `doc.txt` | `prefix_doc.txt` |

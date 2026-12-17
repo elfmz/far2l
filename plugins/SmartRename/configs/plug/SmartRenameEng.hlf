@@ -6,7 +6,7 @@ $ #Rename files with macros#
     The plugin renames files using a name template with macros.
 It processes the selected files of the active panel; if nothing is
 selected, only the file under the cursor is renamed.
-    Plugin version: 2.0.
+    Plugin version: 2.0.1.
 
 #Macros#
     #[N]#   old file name without extension
@@ -64,3 +64,6 @@ The template field has a history (Up/Down arrows).
     - File names are split at the last dot: archive.tar.gz gives
       [N]=archive.tar, [E]=gz; a leading dot is not an extension
       (.bashrc gives [N]=.bashrc, [E]=empty).
+    - With no extension, #[E]# expands to nothing and a dot immediately
+      before #[E]# is dropped: Makefile with the template #[N].[E]#
+      stays Makefile (no trailing dot).

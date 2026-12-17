@@ -6,7 +6,7 @@ $ #Rename files with macros#
     The plugin renames files using a name template with macros.
 It processes the selected files of the active panel; if nothing is
 selected, only the file under the cursor is renamed.
-    Plugin version: 2.0.1.
+    Plugin version: 2.0.2.
 
 #Macros#
     #[N]#   old file name without extension
@@ -33,7 +33,11 @@ The extension is appended separately via #[E]#.
     #flags#        i — case-insensitive, g — all matches (otherwise first only)
 
     The delimiter is the character after s (usually /); inside the pattern and
-replacement it can be escaped: \/. If there is no match, the name is unchanged.
+replacement it can be escaped: \/. A pair of backslashes \\ does not escape
+the delimiter: in the pattern it denotes a literal backslash (passed to the
+regex as \\), in the replacement it collapses to a single backslash.
+A lone \ before other characters is preserved (e.g. \d).
+If there is no match, the name is unchanged.
 An invalid regular expression produces an error message.
 
     Examples:
@@ -41,6 +45,7 @@ An invalid regular expression produces an error message.
     #[RN's/\s+/_/g'].[E]#               my file.txt -> my_file.txt
     #[RN's/^/prefix_/'].[E]#            doc.txt -> prefix_doc.txt
     #[RN's/abc/xyz/i'].[E]#             ABC.txt -> xyz.txt
+    #[RN's/\\/X/'].[E]#                 a\b.txt -> aXb.txt
 
 #How to use#
     1. Select files in the panel (or place the cursor on a file).

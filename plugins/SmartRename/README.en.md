@@ -2,7 +2,7 @@
 
 *Русская версия: [README.md](README.md)*
 
-**Version:** 2.0.1
+**Version:** 2.0.2
 
 Rename files using a template with macros: the old name, the old extension,
 a sequential number with a configurable start value, and a regex substitution
@@ -59,7 +59,10 @@ is appended separately via `[E]`, e.g. `[RN's/…/…/'].[E]`.
 - **flags** — `i` (case-insensitive), `g` (all matches; without `g` — first only).
 
 The delimiter is the character after `s` (usually `/`); inside the pattern and
-replacement it can be escaped as `\/`. If there is no match, the name is unchanged.
+replacement it can be escaped as `\/`. A pair of backslashes `\\` does not escape
+the delimiter: in the pattern it denotes a literal backslash (passed to the regex
+as `\\`), in the replacement it collapses to a single backslash. A lone `\` before
+other characters is preserved (e.g. `\d`). If there is no match, the name is unchanged.
 An invalid regular expression produces an error message and no renaming is performed.
 
 ## Template examples
@@ -77,6 +80,7 @@ An invalid regular expression produces an error message and no renaming is perfo
 | `[RN's/\s+/_/g'].[E]` | — | `my file.txt` | `my_file.txt` |
 | `[RN's/^/prefix_/'].[E]` | — | `doc.txt` | `prefix_doc.txt` |
 | `[RN's/abc/xyz/i'].[E]` | — | `ABC.txt` | `xyz.txt` |
+| `[RN's/\\/X/'].[E]` | — | `a\b.txt` | `aXb.txt` |
 
 If the template does not contain `[C]`, the number does no harm: it is simply unused.
 The template `[N].[E]` leaves names unchanged (such files are counted as "unchanged").
@@ -206,7 +210,8 @@ A single file `src/SmartRename.cpp`, four far2l API exports:
 | `GetMinFarVersionW` | minimum far2l version |
 
 Renaming is done with `MoveFile` (WinPort): the function refuses if the target name
-already exists, so data loss is impossible. The file list is obtained via
+already exists (including dangling symlinks) and uses an atomic no-replace rename
+on Linux and macOS, so data loss is impossible. The file list is obtained via
 `FCTL_GETSELECTEDPANELITEM` (or `FCTL_GETCURRENTPANELITEM` without a selection),
 the directory via `FCTL_GETPANELDIR`, and the panel is refreshed with
 `FCTL_UPDATEPANEL` + `FCTL_REDRAWPANEL`.

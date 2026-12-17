@@ -34,9 +34,10 @@ The extension is appended separately via #[E]#.
 
     The delimiter is the character after s (usually /); inside the pattern and
 replacement it is escaped as \<delimiter> (\/ when the delimiter is /).
-A pair of backslashes \\ does not escape
-the delimiter: in the pattern it denotes a literal backslash (passed to the
-regex as \\), in the replacement it collapses to a single backslash.
+A pair of backslashes \\ does not escape the delimiter (unless the delimiter
+itself is \, in which case \\ is an escaped delimiter): in the pattern it
+denotes a literal backslash (passed to the regex as \\), in the replacement
+it collapses to a single backslash.
 A lone \ before other characters is preserved (e.g. \d).
 If there is no match, the name is unchanged.
 An invalid regular expression produces an error message.
@@ -63,7 +64,10 @@ The template field has a history (Up/Down arrows).
 
 #Notes#
     - Existing files are never overwritten: if the new name is already
-      taken, the file is skipped and counted as an error.
+      taken, the file is skipped and counted as an error. If the atomic
+      rename is unavailable or fails (old kernels, sudo mode, etc.),
+      a plain rename is used after the check — a race with a concurrently
+      created destination file is theoretically possible there.
     - Directories are renamed as well; ".." and "." are skipped.
     - The new name must not contain "/" and must not be empty.
     - The plugin works only with a file panel.

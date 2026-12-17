@@ -60,8 +60,9 @@ is appended separately via `[E]`, e.g. `[RN's/…/…/'].[E]`.
 
 The delimiter is the character after `s` (usually `/`); inside the pattern and
 replacement it is escaped as `\<delimiter>` (`\/` when the delimiter is `/`).
-A pair of backslashes `\\` does not escape
-the delimiter: in the pattern it denotes a literal backslash (passed to the regex
+A pair of backslashes `\\` does not escape the delimiter (unless the delimiter
+itself is `\`, in which case `\\` is an escaped delimiter):
+in the pattern it denotes a literal backslash (passed to the regex
 as `\\`), in the replacement it collapses to a single backslash. A lone `\` before
 other characters is preserved (e.g. `\d`). If there is no match, the name is unchanged.
 An invalid regular expression produces an error message and no renaming is performed.
@@ -212,9 +213,10 @@ A single file `src/SmartRename.cpp`, four far2l API exports:
 
 Renaming is done with `MoveFile` (WinPort): the function refuses if the target name
 already exists (including dangling symlinks) and uses an atomic no-replace rename
-on Linux and macOS, so existing files are never overwritten. On old kernels without
-`RENAME_NOREPLACE` and in sudo mode a plain rename is used after the check: a race
-with a concurrently created destination file is theoretically possible there.
+on Linux and macOS, so existing files are never overwritten. If the atomic call is
+unavailable or fails (old kernels without `RENAME_NOREPLACE`, access denied — sudo
+mode, etc.), a plain rename is used after the check: a race with a concurrently
+created destination file is theoretically possible there.
 The file list is obtained via
 `FCTL_GETSELECTEDPANELITEM` (or `FCTL_GETCURRENTPANELITEM` without a selection),
 the directory via `FCTL_GETPANELDIR`, and the panel is refreshed with

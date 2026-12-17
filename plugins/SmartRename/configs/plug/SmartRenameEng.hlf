@@ -6,7 +6,7 @@ $ #Rename files with macros#
     The plugin renames files using a name template with macros.
 It processes the selected files of the active panel; if nothing is
 selected, only the file under the cursor is renamed.
-    Plugin version: 2.0.2.
+    Plugin version: 2.0.3.
 
 #Macros#
     #[N]#   old file name without extension
@@ -33,7 +33,8 @@ The extension is appended separately via #[E]#.
     #flags#        i — case-insensitive, g — all matches (otherwise first only)
 
     The delimiter is the character after s (usually /); inside the pattern and
-replacement it can be escaped: \/. A pair of backslashes \\ does not escape
+replacement it is escaped as \<delimiter> (\/ when the delimiter is /).
+A pair of backslashes \\ does not escape
 the delimiter: in the pattern it denotes a literal backslash (passed to the
 regex as \\), in the replacement it collapses to a single backslash.
 A lone \ before other characters is preserved (e.g. \d).

@@ -25,7 +25,7 @@
 #define INI_LOCATION InMyConfig("plugins/smartrename/config.ini")
 #define INI_SECTION  "Settings"
 
-#define SMARTRENAME_VERSION L"2.0.2"
+#define SMARTRENAME_VERSION L"2.0.3"
 
 static PluginStartupInfo g_info;
 static FarStandardFunctions g_fsf;
@@ -105,19 +105,14 @@ static bool ParseSed(const std::wstring &expr, TemplatePart &part)
 	std::wstring cur;
 	for (size_t i = 2; i < expr.size(); ++i) {
 		const wchar_t c = expr[i];
-		if (c == L'\\' && i + 1 < expr.size()) {
-			const wchar_t n = expr[i + 1];
-			if (n == delim) {
-				cur += delim;
-				++i;
-			} else if (n == L'\\') {
-				// чётная серия слэшей не экранирует разделитель: в шаблоне
-				// пара остаётся парой (её разберёт regex), в замене — один слэш
-				cur += (fields.size() == 1) ? L"\\" : L"\\\\";
-				++i;
-			} else {
-				cur += c;
-			}
+		if (c == L'\\' && i + 1 < expr.size() && expr[i + 1] == delim) {
+			cur += delim;
+			++i;
+		} else if (c == L'\\' && i + 1 < expr.size() && expr[i + 1] == L'\\' && delim != L'\\') {
+			// чётная серия слэшей не экранирует разделитель: в шаблоне
+			// пара остаётся парой (её разберёт regex), в замене — один слэш
+			cur += (fields.size() == 1) ? L"\\" : L"\\\\";
+			++i;
 		} else if (c == delim) {
 			fields.push_back(cur);
 			cur.clear();

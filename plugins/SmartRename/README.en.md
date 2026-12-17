@@ -2,7 +2,7 @@
 
 *Русская версия: [README.md](README.md)*
 
-**Version:** 2.0.2
+**Version:** 2.0.3
 
 Rename files using a template with macros: the old name, the old extension,
 a sequential number with a configurable start value, and a regex substitution
@@ -59,7 +59,8 @@ is appended separately via `[E]`, e.g. `[RN's/…/…/'].[E]`.
 - **flags** — `i` (case-insensitive), `g` (all matches; without `g` — first only).
 
 The delimiter is the character after `s` (usually `/`); inside the pattern and
-replacement it can be escaped as `\/`. A pair of backslashes `\\` does not escape
+replacement it is escaped as `\<delimiter>` (`\/` when the delimiter is `/`).
+A pair of backslashes `\\` does not escape
 the delimiter: in the pattern it denotes a literal backslash (passed to the regex
 as `\\`), in the replacement it collapses to a single backslash. A lone `\` before
 other characters is preserved (e.g. `\d`). If there is no match, the name is unchanged.
@@ -211,7 +212,10 @@ A single file `src/SmartRename.cpp`, four far2l API exports:
 
 Renaming is done with `MoveFile` (WinPort): the function refuses if the target name
 already exists (including dangling symlinks) and uses an atomic no-replace rename
-on Linux and macOS, so data loss is impossible. The file list is obtained via
+on Linux and macOS, so existing files are never overwritten. On old kernels without
+`RENAME_NOREPLACE` and in sudo mode a plain rename is used after the check: a race
+with a concurrently created destination file is theoretically possible there.
+The file list is obtained via
 `FCTL_GETSELECTEDPANELITEM` (or `FCTL_GETCURRENTPANELITEM` without a selection),
 the directory via `FCTL_GETPANELDIR`, and the panel is refreshed with
 `FCTL_UPDATEPANEL` + `FCTL_REDRAWPANEL`.

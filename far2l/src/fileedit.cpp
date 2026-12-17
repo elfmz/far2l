@@ -35,6 +35,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <limits>
 #include "fileedit.hpp"
+#include "FileLinkDetector.hpp"
 #include "keyboard.hpp"
 #include "codepage.hpp"
 #include "lang.hpp"
@@ -294,14 +295,63 @@ bool dlgSaveFileAs(FARString &strFileName, int &TextFormat, UINT &codepage, bool
 const FileEditor *FileEditor::CurrentEditor = nullptr;
 
 FileEditor::FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
-		const wchar_t *PluginData, int OpenModeExstFile)
+		const wchar_t *PluginData, int OpenModeExstFile, std::vector<ReturnLocation> ReturnStack,
+		FARString FileLinkBasePath)
 	:
-	EditMenuBar(nullptr), BadConversion(false), SaveAsTextFormat(0)
+	EditMenuBar(nullptr), BadConversion(false), SaveAsTextFormat(0), m_FileLinkReturnStack(std::move(ReturnStack)),
+	m_FileLinkBasePath(std::move(FileLinkBasePath))
 {
 	ScreenObject::SetPosition(0, 0, ScrX, ScrY);
 	Flags.Set(InitFlags);
 	Flags.Set(FFILEEDIT_FULLSCREEN);
 	Init(NewFileHolder, codepage, nullptr, InitFlags, StartLine, StartChar, PluginData, OpenModeExstFile);
+}
+
+bool FileEditor::FollowFileLink(const wchar_t *line, size_t lineLength, int cursorPos)
+{
+	FileLinkDetector detector(m_FileLinkBasePath.IsEmpty() ? strFullFileName.CPtr() : m_FileLinkBasePath.CPtr(),
+			!m_FileLinkBasePath.IsEmpty());
+	FileLinkTarget target = detector.Get(line, lineLength, cursorPos);
+	if (!target)
+		return false;
+
+	std::vector<ReturnLocation> returnStack = m_FileLinkReturnStack;
+	ReturnLocation current;
+	current.Path = strFullFileName;
+	current.Line = m_editor->NumLine + 1;
+	current.Column = m_editor->CurLine->GetCurPos() + 1;
+	current.Holder = FHP;
+	current.EditorFlags = Flags.Flags;
+	current.FileLinkBasePath = m_FileLinkBasePath;
+	returnStack.push_back(std::move(current));
+
+	if (!ProcessQuitKey(1, TRUE))
+		return true;
+
+	new FileEditor(std::make_shared<FileHolder>(target.Path), CP_AUTODETECT, FFILEEDIT_ENABLEF6,
+			target.Line, target.Column, nullptr, FEOPMODE_QUERY, std::move(returnStack));
+	return true;
+}
+
+bool FileEditor::ReturnFromFileLink()
+{
+	if (m_FileLinkReturnStack.empty())
+		return false;
+
+	std::vector<ReturnLocation> returnStack = m_FileLinkReturnStack;
+	ReturnLocation target = std::move(returnStack.back());
+	returnStack.pop_back();
+	const DWORD attr = apiGetFileAttributes(target.Path);
+	if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY))
+		return true;
+
+	if (!ProcessQuitKey(1, TRUE))
+		return true;
+
+	new FileEditor(target.Holder ? target.Holder : std::make_shared<FileHolder>(target.Path), CP_AUTODETECT,
+			target.EditorFlags, target.Line, target.Column, nullptr, FEOPMODE_QUERY, std::move(returnStack),
+			target.FileLinkBasePath);
+	return true;
 }
 
 FileEditor::FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
@@ -2887,13 +2937,16 @@ void EditConsoleHistory(HANDLE con_hnd, bool modal)
 		return;
 
 	std::shared_ptr<TempFileHolder> tfh(std::make_shared<TempFileHolder>(histfile, false));
+	FARString fileLinkBasePath;
+	apiGetCurrentDirectory(fileLinkBasePath);
 
 	DWORD EditorFlags = FFILEEDIT_DISABLEHISTORY | FFILEEDIT_NEW | FFILEEDIT_SAVETOSAVEAS;
 	if (!modal)
 		EditorFlags|= FFILEEDIT_ENABLEF6;
 
 	FileEditor *ShellEditor = new (std::nothrow) FileEditor(
-		tfh, CP_UTF8, EditorFlags, std::numeric_limits<int>::max());
+		tfh, CP_UTF8, EditorFlags, std::numeric_limits<int>::max(), -1, nullptr, FEOPMODE_QUERY, {},
+		fileLinkBasePath);
 	if (ShellEditor) {
 		DWORD editorExitCode = ShellEditor->GetExitCode();
 		if (editorExitCode != XC_LOADING_INTERRUPTED && editorExitCode != XC_OPEN_ERROR) {

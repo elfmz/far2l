@@ -37,6 +37,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "editor.hpp"
 #include "keybar.hpp"
 #include "fileholder.hpp"
+#include <vector>
 #include "EditorConfigOrg.hpp"
 #include "WideCharToMultiByteBuffer.hpp"
 #include "menubar.hpp"
@@ -82,6 +83,16 @@ enum FFILEEDIT_FLAGS
 class FileEditor : public Frame
 {
 public:
+	struct ReturnLocation
+	{
+		FARString Path;
+		int Line{-1};
+		int Column{-1};
+		FileHolderPtr Holder;
+		DWORD EditorFlags{};
+		FARString FileLinkBasePath;
+	};
+
 	struct BaseContentWriter
 	{
 		void EncodeAndWrite(UINT codepage, const wchar_t *Str, size_t Length);
@@ -93,7 +104,8 @@ public:
 	};
 
 	FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine = -1, int StartChar = -1,
-			const wchar_t *PluginData = nullptr, int OpenModeExstFile = FEOPMODE_QUERY);
+			const wchar_t *PluginData = nullptr, int OpenModeExstFile = FEOPMODE_QUERY,
+			std::vector<ReturnLocation> ReturnStack = {}, FARString FileLinkBasePath = {});
 	FileEditor(FileHolderPtr NewFileHolder, UINT codepage, DWORD InitFlags, int StartLine, int StartChar,
 			const wchar_t *Title, int X1, int Y1, int X2, int Y2, int OpenModeExstFile = FEOPMODE_QUERY);
 	virtual ~FileEditor();
@@ -127,6 +139,8 @@ public:
 	void CodepageChangedByUser() { Flags.Set(FFILEEDIT_CODEPAGECHANGEDBYUSER); }
 	virtual void Show();
 	void SetPluginTitle(const wchar_t *PluginTitle);
+	bool FollowFileLink(const wchar_t *line, size_t lineLength, int cursorPos);
+	bool ReturnFromFileLink();
 	static const FileEditor *CurrentEditor;
 
 	void ProcessMenuCommand(int hMenu, int vMenu, FarKey accelKey);
@@ -158,6 +172,8 @@ private:
 	UINT m_codepage{0};	// BUGBUG
 	int SaveAsTextFormat{0};
 	FileHolderPtr FHP;
+	std::vector<ReturnLocation> m_FileLinkReturnStack;
+	FARString m_FileLinkBasePath;
 	std::unique_ptr<EditorConfigOrg> EdCfg;
 	int MenuBarVisible;
 

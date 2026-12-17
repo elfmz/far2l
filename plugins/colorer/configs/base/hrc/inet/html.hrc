@@ -5,7 +5,7 @@
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd">
 
-  <type name="html">
+  <type name="html" spellcheck-text="yes">
     <annotation><documentation><![CDATA[
       HTML language syntax.
       Use
@@ -47,6 +47,7 @@
     <region name="htmlParam" parent="Parameter"/>
     <region name="htmlUnknowParam" parent="ParameterUnknown"/>
     <region name="htmlTT" parent="Insertion"/>
+    <region name="EmbeddedCode" spellcheck="no"/>
 
     <region name="htmlTagBr" parent="OpenTag"/>
     <region name="htmlOpenTag" parent="Keyword"/> 
@@ -540,14 +541,16 @@
     <scheme name="htmlScripts">
       <block start="/ (?{htmlTagBr} &lt; (?{htmlOpenTag} %htmlscrStart;
                       (?{htmlString} perlscript [\d\.]*) \p{q} [^&gt;]*) [\%\/\?]?~1 &gt;) /ix"
-             end="/%htmlscrEnd;/ix" scheme="perl:perl" region00="PairStrongStart" region10="PairStrongEnd"/>
+             end="/%htmlscrEnd;/ix" scheme="perl:perl" region="EmbeddedCode"
+             region00="PairStrongStart" region10="PairStrongEnd"/>
          
       <block start="/ (?{htmlTagBr} &lt; (?{htmlOpenTag} %htmlscrStart;
                       (?{htmlString} vbscript [\d\.]*) \p{q} [^&gt;]*) [\%\/\?]?~1 &gt;) /ix"
-             end="/%htmlscrEnd;/ix" scheme="vbScript" region00="PairStrongStart" region10="PairStrongEnd"/>
+             end="/%htmlscrEnd;/ix" scheme="vbScript" region="EmbeddedCode"
+             region00="PairStrongStart" region10="PairStrongEnd"/>
 
 		<block start="/ ((&lt;) \s* (script)\M\b \s* &gt;?)/ix" end="/(&lt;\/(script)\&gt;)/ix"
-			scheme="htmljScript"
+			scheme="htmljScript" region="EmbeddedCode"
 			region01="PairStrongStart" region10="PairStrongEnd"
 			region02="htmlTagBr" region03="htmlOpenTag" region11="htmlTagBr" region12="htmlCloseTag"/>
          
@@ -672,7 +675,7 @@
       <inherit scheme="htmlScripts"/>
       <!-- EE: special css -->
       <block start="/ (&lt;(style)\b.*?&gt;)/ix" end="/(&lt;\/(style)\&gt;)/i"
-             scheme="html-css:css" region00="PairStrongStart" region10="PairStrongEnd" 
+             scheme="html-css:css" region="EmbeddedCode" region00="PairStrongStart" region10="PairStrongEnd" 
              region01="htmlTagBr" region02="htmlOpenTag" 
              region11="htmlTagBr" region12="htmlOpenTag"
       />

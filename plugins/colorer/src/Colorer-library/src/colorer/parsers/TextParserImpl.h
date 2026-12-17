@@ -3,6 +3,7 @@
 
 #include "colorer/TextParser.h"
 #include "colorer/parsers/TextParserHelpers.h"
+#include <cstddef>
 
 #define MAX_RECURSION_LEVEL 100
 
@@ -54,6 +55,17 @@ class TextParser::Impl
     SMatches matchstart = {};
     UnicodeString startText;
   };
+  // A <block close-nested="yes"> still open outside the scheme being colored.
+  // Outermost is index 0. end is matched with this entry's backtrace and ~ column.
+  struct ActiveBarrier
+  {
+    const SchemeNodeBlock* node = nullptr;
+    const UnicodeString* backLine = nullptr;
+    SMatches* matchstart = nullptr;
+    int startLine = -1;
+    int schemeStart = -1;
+    ParseCache* cacheNode = nullptr;
+  };
   UnicodeString* str = nullptr;
   UnicodeString str_lowercase;
   bool str_lowercase_ready = false;
@@ -75,6 +87,11 @@ class TextParser::Impl
   bool tracingTry = false;
   bool tryMismatch = false;
   std::vector<TryLevel> tryStack;
+  std::vector<ActiveBarrier> activeBarriers;
+  static constexpr size_t kNoForcedClose = static_cast<size_t>(-1);
+  // Set when an ancestor close-nested end wins. Unwind until that barrier.
+  size_t forcedCloseTargetIdx = kNoForcedClose;
+  SMatches forcedCloseMatch = {};
 
   ParseCache* cache = nullptr;
   ParseCache* parent = nullptr;
@@ -96,6 +113,9 @@ class TextParser::Impl
   void leaveScheme(int lno, int sx, int ex, const Region* region);
   void enterScheme(int lno, const SMatches* match, const SchemeNodeBlock* schemeNode);
   void leaveScheme(int, const SMatches* match, const SchemeNodeBlock* schemeNode);
+  // Force-close: no visible end regions. Zero-width pair ends keep PairStart from
+  // matching the enclosing block's PairEnd.
+  void forceLeave(const SchemeNodeBlock* node, const SMatches& startMatch, int pos);
 
   void ensureLineLowercase();
   int searchKW(const SchemeNodeKeywords* node, int, int lowlen, int);
@@ -103,7 +123,13 @@ class TextParser::Impl
   int searchRE(SchemeNodeRegexp* node, int no, int lowLen, int hiLen);
   int searchBL(SchemeNodeBlock* node, int no, int lowLen, int hiLen);
   int searchMatch(const SchemeImpl* cscheme, int no, int lowLen, int hiLen);
-  bool colorize(CRegExp* root_end_re, bool lowContentPriority, bool tryPopOnEnd = false);
+  // ownCloseNested: root_end_re belongs to the innermost ActiveBarrier (already pushed).
+  bool colorize(CRegExp* root_end_re, bool lowContentPriority, bool tryPopOnEnd = false,
+                bool ownCloseNested = false);
+  // Earliest ancestor end in [0, ancestorCount). A tie keeps the outermost.
+  bool findActiveBarrier(size_t ancestorCount, int searchLen, size_t& hitIdx, SMatches& hitMatch);
+  void loadOpenBarriers(ParseCache* node);
+  void popTryLevel();
   void collectOpenLevels(ParseCache* node, std::vector<TryLevel>& out) const;
   static bool sameTryLevel(const TryLevel& a, const TryLevel& b);
   static UnicodeString matchSpan(const UnicodeString* line, const SMatches& match);

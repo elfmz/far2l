@@ -45,6 +45,9 @@ void HrcLibrary::Impl::loadSource(XmlInputSource* input_source, const LoadType l
   if (!input_source) {
     throw HrcLibraryException("Can't open stream - 'null' is bad stream.");
   }
+  if (load_type == LoadType::PROTOTYPE && typeContentLoaded) {
+    throw HrcLibraryException("HRC prototype overlay is only allowed before type content is loaded");
+  }
 
 #ifdef COLORER_FEATURE_ZIPINPUTSOURCE
   XmlJarCache::Current jar_scope(*zip_cache_ptr);
@@ -70,19 +73,24 @@ void HrcLibrary::Impl::loadSource(XmlInputSource* input_source, const LoadType l
   current_load_type = temp_lt;
 }
 
+bool HrcLibrary::Impl::isFileTypeContentLoaded(const FileType* filetype) const
+{
+  if (filetype == nullptr) {
+    return false;
+  }
+  const auto& ptype = filetype->pimpl;
+  return ptype->loadDone || ptype->type_loading || ptype->input_source_loading || ptype->load_broken;
+}
+
 void HrcLibrary::Impl::unloadFileType(const FileType* filetype)
 {
-  bool loop = true;
-  while (loop) {
-    loop = false;
-    for (auto scheme = schemeHash.begin(); scheme != schemeHash.end(); ++scheme) {
-      if (scheme->second->fileType == filetype) {
-        schemeHash.erase(scheme);
-        loop = true;
-        break;
-      }
-    }
+  if (filetype == nullptr) {
+    return;
   }
+  if (isFileTypeContentLoaded(filetype)) {
+    throw HrcLibraryException("Cannot unload type '" + filetype->getName() + "': type content is already loaded");
+  }
+
   for (auto ft = fileTypeVector.begin(); ft != fileTypeVector.end(); ++ft) {
     if (*ft == filetype) {
       fileTypeVector.erase(ft);
@@ -126,10 +134,16 @@ void HrcLibrary::Impl::loadFileType(FileType* filetype)
   }
 
   thisType->pimpl->input_source_loading = false;
+  if (thisType->pimpl->load_broken) {
+    typeContentLoaded = true;
+  }
 }
 
 void HrcLibrary::Impl::loadHrcSettings(const XmlInputSource& is)
 {
+  if (typeContentLoaded) {
+    throw HrcLibraryException("hrcsettings overlay is only allowed before type content is loaded");
+  }
 #ifdef COLORER_FEATURE_ZIPINPUTSOURCE
   XmlJarCache::Current jar_scope(*zip_cache_ptr);
 #endif
@@ -436,6 +450,7 @@ void HrcLibrary::Impl::addType(const XMLNode& elem)
     return;
   }
   const auto& typeName = elem.getAttrValue(hrcTypeAttrName);
+  const auto& spellcheckText = elem.getAttrValue(hrcTypeAttrSpellcheckText);
 
   if (typeName.isEmpty()) {
     COLORER_LOG_ERROR("Unnamed type found");
@@ -453,7 +468,15 @@ void HrcLibrary::Impl::addType(const XMLNode& elem)
     return;
   }
 
+  if (spellcheckText.compare(value_yes) == 0) {
+    type->pimpl->spellcheck_text = true;
+  }
+  else if (!spellcheckText.isEmpty()) {
+    COLORER_LOG_ERROR("Invalid spellcheck-text value '%' on type '%'", spellcheckText, typeName);
+  }
+
   type->pimpl->type_loading = true;
+  typeContentLoaded = true;
 
   FileType* o_parseType = current_parse_type;
   current_parse_type = type;
@@ -513,11 +536,70 @@ void HrcLibrary::Impl::addTypeRegion(const XMLNode& elem)
   const auto& regionParent = elem.getAttrValue(hrcRegionAttrParent);
   const auto& regionDescr = elem.getAttrValue(hrcRegionAttrDescription);
   const auto qname2 =
-      qualifyForeignName(regionParent.isEmpty() ? nullptr : &regionParent, QualifyNameType::QNT_DEFINE, true);
+      qualifyForeignName(regionParent.isEmpty() ? nullptr : &regionParent, QualifyNameType::QNT_DEFINE, false);
 
-  const Region* region = new Region(*qname1, &regionDescr, getRegion(qname2.get()), regionNamesVector.size());
+  auto spellcheck = Region::Spellcheck::Inherit;
+  const auto& spellcheckAttr = elem.getAttrValue(hrcRegionAttrSpellcheck);
+  if (!spellcheckAttr.isEmpty()) {
+    if (spellcheckAttr.compare(value_yes) == 0) {
+      spellcheck = Region::Spellcheck::Yes;
+    }
+    else if (spellcheckAttr.compare(value_no) == 0) {
+      spellcheck = Region::Spellcheck::No;
+    }
+    else {
+      COLORER_LOG_ERROR("Invalid spellcheck value '%' on region '%'", spellcheckAttr, *qname1);
+    }
+  }
+
+  auto* region = new Region(*qname1, &regionDescr, getRegion(qname2.get()), regionNamesVector.size(), spellcheck);
   regionNamesVector.push_back(region);
   regionNamesHash.try_emplace(*qname1, region);
+  if (!regionParent.isEmpty() && region->getParent() == nullptr) {
+    pending_region_parents.push_back({region, regionParent, current_parse_type});
+  }
+}
+
+void HrcLibrary::Impl::linkForwardRegionParents()
+{
+  if (pending_region_parents.empty()) {
+    return;
+  }
+
+  FileType* saved_type = current_parse_type;
+  // qualifyForeignName may load another type and append to this vector.
+  for (size_t i = 0; i < pending_region_parents.size(); ++i) {
+    const auto item = pending_region_parents[i];
+    current_parse_type = item.type;
+    const auto qname = qualifyForeignName(&item.parent_name, QualifyNameType::QNT_DEFINE, true);
+    const Region* parent = getRegion(qname.get());
+    if (parent == nullptr) {
+      continue;
+    }
+    if (parent->hasParent(item.region)) {
+      COLORER_LOG_ERROR("Region '%' can't have parent '%': cyclic parent chain", item.region->getName(),
+                        parent->getName());
+      continue;
+    }
+    item.region->parent = parent;
+  }
+  pending_region_parents.clear();
+  current_parse_type = saved_type;
+
+  const auto limit = regionNamesVector.size();
+  for (const Region* region : regionNamesVector) {
+    auto decision = Region::Spellcheck::Inherit;
+    const Region* elem = region;
+    for (size_t steps = 0; elem != nullptr && steps < limit; ++steps) {
+      const auto hint = elem->getSpellcheck();
+      if (hint != Region::Spellcheck::Inherit) {
+        decision = hint;
+        break;
+      }
+      elem = elem->getParent();
+    }
+    const_cast<Region*>(region)->spellcheck_decision = decision;
+  }
 }
 
 void HrcLibrary::Impl::addTypeEntity(const XMLNode& elem)
@@ -743,12 +825,14 @@ void HrcLibrary::Impl::addSchemeBlock(SchemeImpl* scheme, const XMLNode& elem)
   const auto& attr_pr = elem.getAttrValue(hrcBlockAttrPriority);
   const auto& attr_cpr = elem.getAttrValue(hrcBlockAttrContentPriority);
   const auto& attr_ireg = elem.getAttrValue(hrcBlockAttrInnerRegion);
+  const auto& attr_cn = elem.getAttrValue(hrcBlockAttrCloseNested);
 
   auto scheme_node = std::make_unique<SchemeNodeBlock>();
   scheme_node->schemeName = std::make_unique<UnicodeString>(schemeName);
   scheme_node->lowPriority = UnicodeString(value_low).compare(attr_pr) == 0;
   scheme_node->lowContentPriority = UnicodeString(value_low).compare(attr_cpr) == 0;
   scheme_node->innerRegion = UnicodeString(value_yes).compare(attr_ireg) == 0;
+  scheme_node->closeNested = UnicodeString(value_yes).compare(attr_cn) == 0;
   scheme_node->start = std::move(start_regexp);
   scheme_node->end = std::move(end_regexp);
 
@@ -1141,6 +1225,10 @@ void HrcLibrary::Impl::buildSearchNodes(SchemeImpl* scheme,
 
 void HrcLibrary::Impl::updateLinks()
 {
+  // Region parents and spell-check decisions. Nested loads keep names queued
+  // until this outermost pass, when every type pulled in by the file exists.
+  linkForwardRegionParents();
+
   while (structureChanged) {
     structureChanged = false;
     for (auto const& [key, scheme] : schemeHash) {
@@ -1267,6 +1355,9 @@ void HrcLibrary::Impl::updateLinks()
       }
     }
   }
+
+  // A scheme link may have loaded another type after the first flush.
+  linkForwardRegionParents();
 }
 
 uUnicodeString HrcLibrary::Impl::qualifyOwnName(const UnicodeString& name) const

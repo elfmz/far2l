@@ -257,7 +257,7 @@ PairMatch* BaseEditor::getPairMatch(int lineNo, int linePos, LineRegion** lineRe
   }
   LineRegion* pair = nullptr;
   for (LineRegion* l1 = lrStart; l1; l1 = l1->next) {
-    if (l1->region && linePos >= l1->start && linePos <= l1->end &&
+    if (l1->region && l1->end > l1->start && linePos >= l1->start && linePos <= l1->end &&
         (l1->region->hasParent(def_PairStart) || l1->region->hasParent(def_PairEnd)))
     {
       pair = l1;

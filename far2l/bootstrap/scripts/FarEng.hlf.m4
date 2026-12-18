@@ -1814,6 +1814,12 @@ folders.
     Check the #Use filter# checkbox to search for files according to user
 defined conditions. Press the #Filter# button to open the ~filters menu~@FiltersMenu@.
 
+    The #Respect .gitignore# option skips files and directories that match
+#.gitignore# rules in local Git repositories, including tracked files. It also
+skips #.git# and is enabled by default for local searches. Only #.gitignore#
+files supply exclusion patterns. You can start a search in an ignored folder;
+rules still apply to the entries found inside it.
+
     The #Advanced# button invokes the ~find file advanced options~@FindFileAdvanced@
 dialog that can be used to specify extended set of search properties.
 

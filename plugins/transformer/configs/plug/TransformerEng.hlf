@@ -84,7 +84,7 @@ and Common groups.
 
     #Item#/#Command# pairs may be repeated and their order is significant.
 #Output# belongs to the immediately preceding pair and accepts #Replace#,
-#Message#, or #Viewer#. It defaults to #Replace#. #Message# displays the command
+#Message#, #Viewer#, or #Image#. It defaults to #Replace#. #Message# displays the command
 result without changing the source. #Viewer# opens successful standard output
 in a modal UTF-8 viewer backed by a temporary file. The viewer is centered at 90%
 of the current screen size. Its title line shows the transformation name,
@@ -93,6 +93,11 @@ ANSI escape sequences in command output are rendered as colors by far2l's
 processed-view mode; the underlying text is still interpreted as UTF-8. If a
 command produces no standard output, Transformer shows its result and standard
 error in a message instead of opening an empty viewer.
+
+    #Image# opens one PNG image from standard output in the modal ImageViewer.
+Use #Esc# to return to the source. This mode requires ImageViewer and a backend
+with graphics support. The supplied presets use #plantuml -pipe -tpng# for
+PlantUML diagrams and #rsvg-convert# for SVG documents.
 
     Commands are passed to the existing far2l shell execution path. Shell
 quoting, pipelines such as #jq . | jq -S .#, and user-defined scripts can be
@@ -109,9 +114,9 @@ directory; the plugin itself does not need to be rebuilt.
 
     #Input and output encoding#
     In editor mode, selected or buffered editor text is encoded as #UTF-8# on
-the command's standard input. Standard output is decoded as UTF-8 back into
-editor text. Embedded NUL bytes are rejected because the editor's public text
-insertion API is NUL-terminated.
+the command's standard input. #Replace# decodes standard output as UTF-8 back
+into editor text. Embedded NUL bytes are rejected because the editor's public
+text insertion API is NUL-terminated. #Image# passes the PNG bytes to ImageViewer.
 
     In panel mode, file input and command output are handled as #raw bytes#.
 No decoding, newline conversion, or encoding detection is performed. This

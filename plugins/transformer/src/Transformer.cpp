@@ -64,6 +64,8 @@ namespace
 		MNoStandardOutput,
 		MPluginMenu,
 		MMenuFiles,
+		MInvalidImageOutput,
+		MImageViewerUnavailable,
 	};
 
 	const wchar_t *Msg(MessageId id)
@@ -425,7 +427,7 @@ namespace
 		return result;
 	}
 
-	void AppendCapturedOutput(std::wstring &report, const ExecuteResult &result)
+	void AppendCapturedOutput(std::wstring &report, const ExecuteResult &result, bool include_stdout)
 	{
 		if (!result.error.empty()) {
 			report += L'\n';
@@ -433,7 +435,7 @@ namespace
 			report += L"\n";
 			report += BytesForDisplay(result.error);
 		}
-		if (!result.output.empty()) {
+		if (include_stdout && !result.output.empty()) {
 			report += L'\n';
 			report += Msg(MStandardOutput);
 			report += L"\n";
@@ -469,7 +471,7 @@ namespace
 			report += L'\n';
 			report += result.internal_error;
 		}
-		AppendCapturedOutput(report, result);
+		AppendCapturedOutput(report, result, transform.output_mode != Transformer::OutputMode::Image);
 		return report;
 	}
 
@@ -483,7 +485,7 @@ namespace
 			report += L'\n';
 			report += FormatMessage(MFileFormat, file->c_str());
 		}
-		AppendCapturedOutput(report, result);
+		AppendCapturedOutput(report, result, transform.output_mode != Transformer::OutputMode::Image);
 		return report;
 	}
 
@@ -509,6 +511,33 @@ namespace
 			title += *file;
 		}
 		return ShowBytesInViewer(result.output.data(), result.output.size(), title);
+	}
+
+	void ShowImageOutput(const Transformer::Transform &transform, const ExecuteResult &result,
+			const std::wstring *file = nullptr)
+	{
+		constexpr char signature[] = "\x89PNG\r\n\x1a\n";
+		if (result.output.size() < sizeof(signature) - 1
+				|| std::memcmp(result.output.data(), signature, sizeof(signature) - 1) != 0) {
+			std::wstring report = CommandSuccessReport(transform, result, file);
+			report += L'\n';
+			report += Msg(result.output.empty() ? MNoStandardOutput : MInvalidImageOutput);
+			ShowMessageText(report, true);
+			return;
+		}
+
+		TempFile image_file;
+		if (!CreateTempFile(InMyTemp("transformer/preview-XXXXXX.png"), image_file, 4)
+				|| !WriteAllBytes(image_file.fd, result.output.data(), result.output.size())) {
+			ShowSimpleMessage(MCannotCreateViewer);
+			return;
+		}
+		image_file.Close();
+		const std::wstring path = StrMB2Wide(image_file.path);
+		const FarPluginCall call {L"ImageViewer.far-plug-wide", reinterpret_cast<INT_PTR>(path.c_str())};
+		if (!g_info.PluginsControl(nullptr, PCTL_CALLPLUGIN, 0, reinterpret_cast<LONG_PTR>(&call))) {
+			ShowSimpleMessage(MImageViewerUnavailable);
+		}
 	}
 
 	struct TextPosition
@@ -544,13 +573,13 @@ namespace
 		target.insert(target.end(), converted.begin(), converted.end());
 	}
 
-	bool ReadEditorSnapshot(EditorSnapshot &snapshot, std::wstring &error)
+	bool ReadEditorSnapshot(EditorSnapshot &snapshot, std::wstring &error, bool require_writable)
 	{
 		if (!g_info.EditorControl(ECTL_GETINFO, &snapshot.info)) {
 			error = Msg(MCannotModifyEditor);
 			return false;
 		}
-		if (snapshot.info.CurState & ECSTATE_LOCKED) {
+		if (require_writable && (snapshot.info.CurState & ECSTATE_LOCKED)) {
 			error = Msg(MEditorLocked);
 			return false;
 		}
@@ -1000,7 +1029,7 @@ namespace
 	{
 		EditorSnapshot snapshot;
 		std::wstring error;
-		if (!ReadEditorSnapshot(snapshot, error)) {
+		if (!ReadEditorSnapshot(snapshot, error, transform.output_mode != Transformer::OutputMode::Image)) {
 			std::wstring report = Msg(MTitle);
 			report += L'\n';
 			report += error;
@@ -1010,7 +1039,7 @@ namespace
 		const ExecuteResult result = ExecuteFilter(transform.command, snapshot.input);
 		if (!result.Succeeded()) {
 			const std::wstring report = CommandFailureReport(transform, result);
-			if (result.output.empty()) {
+			if (result.output.empty() || transform.output_mode == Transformer::OutputMode::Image) {
 				ShowMessageText(report, true);
 			} else {
 				ShowText(report);
@@ -1020,6 +1049,8 @@ namespace
 		if (transform.output_mode != Transformer::OutputMode::Replace) {
 			if (transform.output_mode == Transformer::OutputMode::Viewer) {
 				ShowOutputViewer(transform, result);
+			} else if (transform.output_mode == Transformer::OutputMode::Image) {
+				ShowImageOutput(transform, result);
 			} else {
 				ShowMessageText(CommandSuccessReport(transform, result));
 			}
@@ -1056,12 +1087,15 @@ namespace
 			const ExecuteResult result = ExecuteFilter(transform.command, input);
 			if (!result.Succeeded()) {
 				failures.emplace_back(CommandFailureReport(transform, result, &wide_path));
-				failures_have_output = failures_have_output || !result.output.empty();
+				failures_have_output = failures_have_output
+					|| (transform.output_mode != Transformer::OutputMode::Image && !result.output.empty());
 				continue;
 			}
 			if (transform.output_mode != Transformer::OutputMode::Replace) {
 				if (transform.output_mode == Transformer::OutputMode::Viewer) {
 					ShowOutputViewer(transform, result, &wide_path);
+				} else if (transform.output_mode == Transformer::OutputMode::Image) {
+					ShowImageOutput(transform, result, &wide_path);
 				} else {
 					reports.emplace_back(CommandSuccessReport(transform, result, &wide_path));
 				}

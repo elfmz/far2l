@@ -30,16 +30,20 @@ int main(int argc, char **argv)
 			 << "Command=tr a b\n"
 			 << "Item=Second\n"
 			 << "Command=\"sed 's/a/b/'\"\n"
-			 << "Output=Viewer\n";
+			 << "Output=Viewer\n"
+			 << "Item=Third\n"
+			 << "Command=renderer\n"
+			 << "Output=\"iMaGe\"\n";
 	}
 	const auto custom = Transformer::LoadFormatDirectories({temporary.string()});
 	assert(custom.diagnostics.empty());
 	assert(custom.groups.size() == 1);
-	assert(custom.groups[0].items.size() == 2);
+	assert(custom.groups[0].items.size() == 3);
 	assert(custom.groups[0].items[0].name == L"First");
 	assert(custom.groups[0].items[0].output_mode == Transformer::OutputMode::Replace);
 	assert(custom.groups[0].items[1].command == "sed 's/a/b/'");
 	assert(custom.groups[0].items[1].output_mode == Transformer::OutputMode::Viewer);
+	assert(custom.groups[0].items[2].output_mode == Transformer::OutputMode::Image);
 	assert(Transformer::MatchGroup(custom.groups[0], {L"/tmp/example.test"}));
 	assert(!Transformer::MatchGroup(custom.groups[0], {L"/tmp/example.txt"}));
 	fs::remove_all(temporary);

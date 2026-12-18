@@ -188,6 +188,10 @@ namespace Transformer
 				result = OutputMode::Viewer;
 				return true;
 			}
+			if (EqualsASCIIInsensitive(decoded, "Image")) {
+				result = OutputMode::Image;
+				return true;
+			}
 			return false;
 		}
 
@@ -279,7 +283,7 @@ namespace Transformer
 								OutputMode output_mode = OutputMode::Replace;
 								if (!ParseOutputMode(value, output_mode)) {
 									AddDiagnostic(config, source, line_number,
-										L"malformed Output (expected Replace, Message, or Viewer)");
+										L"malformed Output (expected Replace, Message, Viewer, or Image)");
 									pending->valid = false;
 								} else {
 									pending->transform.output_mode = output_mode;

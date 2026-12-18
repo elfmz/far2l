@@ -278,6 +278,15 @@ void ShowError(const std::vector<std::wstring> &lines, const wchar_t *help_topic
 
 SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
 {
+	if (OpenFrom == OPEN_FROMPLUGIN) {
+		const auto *path = reinterpret_cast<const wchar_t *>(Item);
+		if (!path || *path != L'/') {
+			return INVALID_HANDLE_VALUE;
+		}
+		ShowImageAtFull(Wide2MB(path), false);
+		return PLUGIN_OPEN_HANDLED;
+	}
+
 	if (OpenFrom == OPEN_PLUGINSMENU || OpenFrom == (OPEN_FROMMACRO | MACROAREA_SHELL)) {
 		OpenAtCurrentPanelItem();
 

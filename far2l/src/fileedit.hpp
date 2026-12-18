@@ -180,8 +180,10 @@ private:
 	int MenuBarVisible;
 
 	virtual void DisplayObject();
-	enum class QuitPreparation { Saved, Discarded, Cancelled };
+	enum class SaveOperation { Saved, Discarded, Cancelled, Failed, DialogCancelled };
+	enum class QuitPreparation { Saved, SavedAs, Discarded, Cancelled, Failed };
 	QuitPreparation PrepareToQuit(int FirstSave, bool NeedQuestion);
+	SaveOperation SaveCurrentFile(FarKey Key);
 	void CommitQuit();
 	int ProcessQuitKey(int FirstSave, BOOL NeedQuestion = TRUE);
 	BOOL UpdateFileList();

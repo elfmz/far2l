@@ -326,8 +326,9 @@ bool FileEditor::FollowFileLink(const wchar_t *line, size_t lineLength, int curs
 	returnStack.push_back(std::move(current));
 
 	const QuitPreparation preparation = PrepareToQuit(1, true);
-	if (preparation == QuitPreparation::Cancelled)
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed)
 		return true;
+	returnStack.back().Path = strFullFileName;
 
 	const DWORD destinationFlags = Flags.Check(FFILEEDIT_ENABLEF6) ? FFILEEDIT_ENABLEF6 : 0;
 	auto *destination = new FileEditor(std::make_shared<FileHolder>(target.Path), CP_AUTODETECT, destinationFlags,
@@ -383,7 +384,7 @@ bool FileEditor::ReturnFromFileLink()
 	}
 
 	const QuitPreparation preparation = PrepareToQuit(1, true);
-	if (preparation == QuitPreparation::Cancelled)
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed)
 		return true;
 
 	FileHolderPtr holder = target.Holder
@@ -872,6 +873,87 @@ static void EditorConfigOrgConflictMessage(const FARString &value, const struct 
 		Msg::EditorConfigOrgFile, value, problem, L"", disable_line1, disable_line2, Msg::Ok);
 }
 
+FileEditor::SaveOperation FileEditor::SaveCurrentFile(FarKey Key)
+{
+	FARString strOldCurDir;
+	apiGetCurrentDirectory(strOldCurDir);
+
+	for (;;) {
+		if (Key == KEY_F2 && apiPathIsFile(strFullFileName)) {
+			Flags.Clear(FFILEEDIT_SAVETOSAVEAS);
+		} else if (!Flags.Check(FFILEEDIT_SAVETOSAVEAS)) {
+			FARString strDir = strFullFileName;
+			if (CutToSlash(strDir, false) && !IsLocalRootPath(strDir) && !apiPathIsDir(strDir))
+				Flags.Set(FFILEEDIT_SAVETOSAVEAS);
+		}
+
+		UINT codepage = m_codepage;
+		bool SaveAs = Key == KEY_SHIFTF2 || Flags.Check(FFILEEDIT_SAVETOSAVEAS);
+		int NameChanged = FALSE;
+		FARString strFullSaveAsName = strFullFileName;
+
+		if (SaveAs) {
+			FARString strSaveAsName = Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName;
+			bool AddSignature = DecideAboutSignature();
+			if (!dlgSaveFileAs(strSaveAsName, SaveAsTextFormat, codepage, AddSignature))
+				return SaveOperation::DialogCancelled;
+
+			m_AddSignature = AddSignature ? FB_YES : FB_NO;
+			apiExpandEnvironmentStrings(strSaveAsName, strSaveAsName);
+			NameChanged = StrCmpI(strSaveAsName,
+					Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName);
+
+			if (!NameChanged)
+				FarChDir(strStartDir);
+
+			if (NameChanged && !AskOverwrite(strSaveAsName)) {
+				FarChDir(strOldCurDir);
+				return SaveOperation::Cancelled;
+			}
+
+			ConvertNameToFull(strSaveAsName, strFullSaveAsName);
+			if (!NameChanged)
+				FarChDir(strOldCurDir);
+		}
+
+		ShowConsoleTitle();
+		FarChDir(strStartDir);
+		const int saveResult = SaveFile(strFullSaveAsName, 0, SaveAs, SaveAsTextFormat, codepage,
+				DecideAboutSignature());
+
+		if (saveResult == SAVEFILE_ERROR) {
+			WINPORT(SetLastError)(SysErrorCode);
+			if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave, strFileName,
+					Msg::Retry, Msg::Cancel))
+				return SaveOperation::Failed;
+			continue;
+		}
+		if (saveResult == SAVEFILE_CANCEL)
+			return SaveOperation::Cancelled;
+		if (saveResult == SAVEFILE_DISCARDED)
+			return SaveOperation::Discarded;
+
+		const bool bInPlace = m_codepage == codepage;
+		if (!bInPlace) {
+			m_editor->FreeAllocatedData();
+			m_editor->InsertString(nullptr, 0);
+		}
+
+		SetFileName(strFullSaveAsName);
+		SetCodePage(codepage);
+
+		if (!bInPlace) {
+			Message(MSG_WARNING, 1, L"WARNING!", L"Editor will be reopened with new file!", Msg::Ok);
+			if (!ReloadFile(strFullSaveAsName))
+				return SaveOperation::Saved;
+		}
+
+		ShowConsoleTitle();
+		Show();
+		return SaveOperation::Saved;
+	}
+}
+
 int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 {
 	SudoClientRegion sdc_rgn;
@@ -1058,123 +1140,9 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 				return TRUE;
 			}
 			case KEY_F2:
-			case KEY_SHIFTF2: {
-				BOOL Done = FALSE;
-				FARString strOldCurDir;
-				apiGetCurrentDirectory(strOldCurDir);
+			case KEY_SHIFTF2:
+				return SaveCurrentFile(Key) != SaveOperation::DialogCancelled;
 
-				while (!Done)		// бьемся до упора
-				{
-					if (Key == KEY_F2 && apiPathIsFile(strFullFileName)) {
-						Flags.Clear(FFILEEDIT_SAVETOSAVEAS);
-					} else if (!Flags.Check(FFILEEDIT_SAVETOSAVEAS)) {
-						FARString strDir = strFullFileName;
-						if (CutToSlash(strDir, false)			// проверим путь к файлу, может его уже снесли...
-								&& !IsLocalRootPath(strDir)		// В корне?
-								&& !apiPathIsDir(strDir))		// каталог существует?
-						{
-							Flags.Set(FFILEEDIT_SAVETOSAVEAS);
-						}
-					}
-
-					UINT codepage = m_codepage;
-					bool SaveAs = Key == KEY_SHIFTF2 || Flags.Check(FFILEEDIT_SAVETOSAVEAS);
-					int NameChanged = FALSE;
-					FARString strFullSaveAsName = strFullFileName;
-
-					if (SaveAs) {
-						FARString strSaveAsName =
-								Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName;
-
-						bool AddSignature = DecideAboutSignature();
-						if (!dlgSaveFileAs(strSaveAsName, SaveAsTextFormat, codepage, AddSignature))
-							return FALSE;
-
-						m_AddSignature = AddSignature ? FB_YES : FB_NO;
-
-						apiExpandEnvironmentStrings(strSaveAsName, strSaveAsName);
-						NameChanged = StrCmpI(strSaveAsName,
-								(Flags.Check(FFILEEDIT_SAVETOSAVEAS) ? strFullFileName : strFileName));
-
-						if (!NameChanged)
-							FarChDir(strStartDir);	// ПОЧЕМУ? А нужно ли???
-
-						if (NameChanged) {
-							if (!AskOverwrite(strSaveAsName)) {
-								FarChDir(strOldCurDir);
-								return TRUE;
-							}
-						}
-
-						ConvertNameToFull(strSaveAsName, strFullSaveAsName);	// BUGBUG, не проверяем имя на правильность
-						// это не про нас, про нас ниже, все куда страшнее
-						/*FARString strFileNameTemp = strSaveAsName;
-
-						if(!SetFileName(strFileNameTemp))
-						{
-							WINPORT(SetLastError)(ERROR_INVALID_NAME);
-								Message(MSG_WARNING|MSG_ERRORTYPE,1,Msg::EditTitle,strFileNameTemp,Msg::Ok);
-							if(!NameChanged)
-								FarChDir(strOldCurDir);
-							continue;
-							//return FALSE;
-						} */
-
-						if (!NameChanged)
-							FarChDir(strOldCurDir);
-					}
-
-					ShowConsoleTitle();
-					FarChDir(strStartDir);	//???
-					int SaveResult = SaveFile(strFullSaveAsName, 0, SaveAs, SaveAsTextFormat, codepage,
-							DecideAboutSignature());
-
-					if (SaveResult == SAVEFILE_ERROR) {
-						WINPORT(SetLastError)(SysErrorCode);
-
-						if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave,
-									strFileName, Msg::Retry, Msg::Cancel)) {
-							Done = TRUE;
-							break;
-						}
-					} else if (SaveResult == SAVEFILE_SUCCESS) {
-						// здесь идет полная жопа, проверка на ошибки вообще пока отсутствует
-						{
-							bool bInPlace =
-									/*(!IsUnicodeOrUtfCodePage(m_codepage) && !IsUnicodeOrUtfCodePage(codepage)) || */
-									(m_codepage == codepage);
-
-							if (!bInPlace) {
-								m_editor->FreeAllocatedData();
-								m_editor->InsertString(nullptr, 0);
-							}
-
-							SetFileName(strFullSaveAsName);
-							SetCodePage(codepage);
-
-							if (!bInPlace) {
-								Message(MSG_WARNING, 1, L"WARNING!",
-										L"Editor will be reopened with new file!", Msg::Ok);
-								if (!ReloadFile(strFullSaveAsName))
-									return TRUE;
-								// TODO: возможно подобный ниже код здесь нужен (copy/paste из FileEditor::Init()). оформить его нужно по иному
-								// if(!Opt.Confirm.Esc && UserBreak && ExitCode==XC_LOADING_INTERRUPTED && FrameManager)
-								// FrameManager->RefreshFrame();
-							}
-
-							// перерисовывать надо как минимум когда изменилась кодировка или имя файла
-							ShowConsoleTitle();
-							Show();		//!!! BUGBUG
-						}
-						Done = TRUE;
-					} else {
-						Done = TRUE;
-						break;
-					}
-				}
-
-				return TRUE;
-			}
 			// $ 30.05.2003 SVS - Shift-F4 в редакторе/вьювере позволяет открывать другой редактор/вьювер (пока только редактор)
 			case KEY_SHIFTF4: {
 				if (!Opt.OnlyEditorViewerUsed && GetCanLoseFocus())
@@ -1469,9 +1437,27 @@ FileEditor::QuitPreparation FileEditor::PrepareToQuit(int FirstSave, bool NeedQu
 		}
 
 		if (!StrCmp(strFileName, Msg::NewFileName)) {
-			ProcessKey(KEY_SHIFTF2);
+			const SaveOperation saveResult = SaveCurrentFile(KEY_SHIFTF2);
+			QuitPreparation quitResult = QuitPreparation::Failed;
+			switch (saveResult) {
+				case SaveOperation::Saved:
+					quitResult = QuitPreparation::SavedAs;
+					break;
+				case SaveOperation::Discarded:
+					quitResult = QuitPreparation::Discarded;
+					break;
+				case SaveOperation::Failed:
+					break;
+				case SaveOperation::Cancelled:
+				case SaveOperation::DialogCancelled:
+					quitResult = QuitPreparation::Cancelled;
+					break;
+			}
+			if (quitResult == QuitPreparation::SavedAs
+					&& apiGetFileAttributes(strFullFileName) != INVALID_FILE_ATTRIBUTES)
+				UpdateFileList();
 			FarChDir(strOldCurDir);
-			return QuitPreparation::Cancelled;
+			return quitResult;
 		}
 
 		WINPORT(SetLastError)(SysErrorCode);
@@ -1479,7 +1465,7 @@ FileEditor::QuitPreparation FileEditor::PrepareToQuit(int FirstSave, bool NeedQu
 		if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave, strFileName,
 					Msg::Retry, Msg::Cancel)) {
 			FarChDir(strOldCurDir);
-			return QuitPreparation::Cancelled;
+			return QuitPreparation::Failed;
 		}
 
 		FirstSave = 0;
@@ -1494,7 +1480,9 @@ void FileEditor::CommitQuit()
 
 int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
 {
-	if (PrepareToQuit(FirstSave, NeedQuestion) == QuitPreparation::Cancelled)
+	const QuitPreparation preparation = PrepareToQuit(FirstSave, NeedQuestion);
+	if (preparation == QuitPreparation::Cancelled || preparation == QuitPreparation::Failed
+			|| preparation == QuitPreparation::SavedAs)
 		return FALSE;
 	CommitQuit();
 	return TRUE;

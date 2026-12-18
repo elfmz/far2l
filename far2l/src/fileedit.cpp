@@ -325,11 +325,22 @@ bool FileEditor::FollowFileLink(const wchar_t *line, size_t lineLength, int curs
 	current.FileLinkBasePath = m_FileLinkBasePath;
 	returnStack.push_back(std::move(current));
 
-	if (!ProcessQuitKey(1, TRUE))
+	const QuitPreparation preparation = PrepareToQuit(1, true);
+	if (preparation == QuitPreparation::Cancelled)
 		return true;
 
-	new FileEditor(std::make_shared<FileHolder>(target.Path), CP_AUTODETECT, FFILEEDIT_ENABLEF6,
-			target.Line, target.Column, nullptr, FEOPMODE_QUERY, std::move(returnStack));
+	const DWORD destinationFlags = Flags.Check(FFILEEDIT_ENABLEF6) ? FFILEEDIT_ENABLEF6 : 0;
+	auto *destination = new FileEditor(std::make_shared<FileHolder>(target.Path), CP_AUTODETECT, destinationFlags,
+			target.Line, target.Column, nullptr, FEOPMODE_ALWAYSNEW, std::move(returnStack));
+	if (destination->GetExitCode() != -1) {
+		CurrentEditor = this;
+		CtrlObject->Plugins.CurEditor = this;
+		delete destination;
+		if (preparation == QuitPreparation::Discarded)
+			m_editor->Flags.Set(FEDITOR_MODIFIED);
+		return true;
+	}
+	CommitQuit();
 	return true;
 }
 
@@ -342,15 +353,54 @@ bool FileEditor::ReturnFromFileLink()
 	ReturnLocation target = std::move(returnStack.back());
 	returnStack.pop_back();
 	const DWORD attr = apiGetFileAttributes(target.Path);
-	if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY))
+	if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+		auto appendLocation = [](std::wstring &text, const ReturnLocation &location) {
+			text += PointToName(location.Path.CPtr());
+			if (location.Line > 0) {
+				text += L":";
+				text += std::to_wstring(location.Line);
+				if (location.Column > 0) {
+					text += L":";
+					text += std::to_wstring(location.Column);
+				}
+			}
+		};
+
+		std::wstring warning = L"Cannot return to ";
+		appendLocation(warning, target);
+		warning += L"; file is unavailable";
+		if (!returnStack.empty()) {
+			warning += L"; more parents: [";
+			for (size_t i = returnStack.size(); i > 0; --i) {
+				if (i != returnStack.size())
+					warning += L"; ";
+				appendLocation(warning, returnStack[i - 1]);
+			}
+			warning += L"]";
+		}
+		Message(MSG_WARNING, 1, Msg::EditTitle, warning.c_str(), Msg::Ok);
+		return true;
+	}
+
+	const QuitPreparation preparation = PrepareToQuit(1, true);
+	if (preparation == QuitPreparation::Cancelled)
 		return true;
 
-	if (!ProcessQuitKey(1, TRUE))
+	FileHolderPtr holder = target.Holder
+			&& wcscmp(target.Holder->GetPathName().CPtr(), target.Path.CPtr()) == 0
+			? target.Holder
+			: std::make_shared<FileHolder>(target.Path);
+	auto *destination = new FileEditor(holder, CP_AUTODETECT, target.EditorFlags, target.Line, target.Column,
+			nullptr, FEOPMODE_ALWAYSNEW, std::move(returnStack), target.FileLinkBasePath);
+	if (destination->GetExitCode() != -1) {
+		CurrentEditor = this;
+		CtrlObject->Plugins.CurEditor = this;
+		delete destination;
+		if (preparation == QuitPreparation::Discarded)
+			m_editor->Flags.Set(FEDITOR_MODIFIED);
 		return true;
-
-	new FileEditor(target.Holder ? target.Holder : std::make_shared<FileHolder>(target.Path), CP_AUTODETECT,
-			target.EditorFlags, target.Line, target.Column, nullptr, FEOPMODE_QUERY, std::move(returnStack),
-			target.FileLinkBasePath);
+	}
+	CommitQuit();
 	return true;
 }
 
@@ -424,7 +474,8 @@ FileEditor::~FileEditor()
 	delete m_editor;
 
 	m_editor = nullptr;
-	CurrentEditor = nullptr;
+	if (CurrentEditor == this)
+		CurrentEditor = nullptr;
 
 	delete EditNamesList;
 
@@ -507,7 +558,7 @@ void FileEditor::Init(FileHolderPtr NewFileHolder, UINT codepage, const wchar_t 
 
 	// int FramePos=FrameManager->FindFrameByFile(MODALTYPE_EDITOR,FullFileName);
 	// if (FramePos!=-1)
-	if (Flags.Check(FFILEEDIT_ENABLEF6)) {
+	if (Flags.Check(FFILEEDIT_ENABLEF6) && OpenModeExstFile != FEOPMODE_ALWAYSNEW) {
 		// if (Flags.Check(FFILEEDIT_ENABLEF6))
 		int FramePos = FrameManager->FindFrameByFile(MODALTYPE_EDITOR, strFullFileName);
 
@@ -1384,7 +1435,7 @@ int FileEditor::ReProcessKey(FarKey Key, int CalledFromControl)
 	return TRUE;
 }
 
-int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
+FileEditor::QuitPreparation FileEditor::PrepareToQuit(int FirstSave, bool NeedQuestion)
 {
 	SudoClientRegion sdc_rgn;
 	FARString strOldCurDir;
@@ -1398,10 +1449,7 @@ int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
 			SaveCode = SaveFile(strFullFileName, FirstSave, 0, FALSE);
 		}
 
-		if (SaveCode == SAVEFILE_CANCEL)
-			break;
-
-		if (SaveCode == SAVEFILE_SUCCESS) {
+		if (SaveCode == SAVEFILE_SUCCESS || SaveCode == SAVEFILE_DISCARDED) {
 			/*
 				$ 09.02.2002 VVM
 				+ Обновить панели, если писали в текущий каталог
@@ -1411,31 +1459,45 @@ int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
 					UpdateFileList();
 				}
 			}
+			FarChDir(strOldCurDir);
+			return SaveCode == SAVEFILE_DISCARDED ? QuitPreparation::Discarded : QuitPreparation::Saved;
+		}
 
-			FrameManager->DeleteFrame();
-			SetExitCode(XC_QUIT);
-			break;
+		if (SaveCode == SAVEFILE_CANCEL) {
+			FarChDir(strOldCurDir);
+			return QuitPreparation::Cancelled;
 		}
 
 		if (!StrCmp(strFileName, Msg::NewFileName)) {
-			if (!ProcessKey(KEY_SHIFTF2)) {
-				FarChDir(strOldCurDir);
-				return FALSE;
-			} else
-				break;
+			ProcessKey(KEY_SHIFTF2);
+			FarChDir(strOldCurDir);
+			return QuitPreparation::Cancelled;
 		}
 
 		WINPORT(SetLastError)(SysErrorCode);
 
 		if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::EditTitle, Msg::EditCannotSave, strFileName,
-					Msg::Retry, Msg::Cancel))
-			break;
+					Msg::Retry, Msg::Cancel)) {
+			FarChDir(strOldCurDir);
+			return QuitPreparation::Cancelled;
+		}
 
 		FirstSave = 0;
 	}
+	}
 
-	FarChDir(strOldCurDir);
-	return (unsigned int)GetExitCode() == XC_QUIT;
+void FileEditor::CommitQuit()
+{
+	FrameManager->DeleteFrame();
+	SetExitCode(XC_QUIT);
+}
+
+int FileEditor::ProcessQuitKey(int FirstSave, BOOL NeedQuestion)
+{
+	if (PrepareToQuit(FirstSave, NeedQuestion) == QuitPreparation::Cancelled)
+		return FALSE;
+	CommitQuit();
+	return TRUE;
 }
 
 // сюды плавно переносить код из Editor::ReadFile()
@@ -1853,7 +1915,7 @@ int FileEditor::SaveFile(const wchar_t *Name, int Ask, bool bSaveAs, int TextFor
 					break;
 				case 1:							// Not Save
 					m_editor->TextChanged(0);	// 10.08.2000 skv: TextChanged() support;
-					return SAVEFILE_SUCCESS;
+					return SAVEFILE_DISCARDED;
 			}
 		}
 	}

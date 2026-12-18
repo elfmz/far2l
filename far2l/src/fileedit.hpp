@@ -49,7 +49,8 @@ enum
 {
 	SAVEFILE_ERROR   = 0,		// пытались сохранять, не получилось
 	SAVEFILE_SUCCESS = 1,		// либо успешно сохранили, либо сохранять было не надо
-	SAVEFILE_CANCEL  = 2		// сохранение отменено, редактор не закрывать
+	SAVEFILE_CANCEL  = 2,		// сохранение отменено, редактор не закрывать
+	SAVEFILE_DISCARDED = 3,	// пользователь решил не сохранять изменения
 };
 
 // как открывать
@@ -60,6 +61,7 @@ enum FEOPMODEEXISTFILE
 	FEOPMODE_USEEXISTING = 0x20000000,
 	FEOPMODE_BREAKIFOPEN = 0x30000000,
 	FEOPMODE_RELOAD      = 0x40000000,
+	FEOPMODE_ALWAYSNEW   = 0x50000000,
 };
 
 enum FFILEEDIT_FLAGS
@@ -178,6 +180,9 @@ private:
 	int MenuBarVisible;
 
 	virtual void DisplayObject();
+	enum class QuitPreparation { Saved, Discarded, Cancelled };
+	QuitPreparation PrepareToQuit(int FirstSave, bool NeedQuestion);
+	void CommitQuit();
 	int ProcessQuitKey(int FirstSave, BOOL NeedQuestion = TRUE);
 	BOOL UpdateFileList();
 	bool DecideAboutSignature();

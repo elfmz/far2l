@@ -102,12 +102,18 @@ bool ParsePositiveInt(const std::wstring &text, size_t start, size_t end, int &v
 std::vector<LocationSuffix> ParseLocationSuffix(const std::wstring &token, size_t cursorPos)
 {
 	std::vector<LocationSuffix> suffixes;
-	const size_t lastColon = token.rfind(L':');
+	size_t suffixEnd = token.size();
+	if (suffixEnd && token[suffixEnd - 1] == L':')
+		--suffixEnd;
+	if (!suffixEnd)
+		return suffixes;
+
+	const size_t lastColon = token.rfind(L':', suffixEnd - 1);
 	if (lastColon == std::wstring::npos)
 		return suffixes;
 
 	int trailingNumber = 0;
-	if (!ParsePositiveInt(token, lastColon + 1, token.size(), trailingNumber))
+	if (!ParsePositiveInt(token, lastColon + 1, suffixEnd, trailingNumber))
 		return suffixes;
 
 	const size_t previousColon = lastColon ? token.rfind(L':', lastColon - 1) : std::wstring::npos;

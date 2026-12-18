@@ -1705,6 +1705,15 @@ int Editor::ProcessKey(FarKey Key)
 
 	_KEYMACRO(CleverSysLog SL(L"Editor::ProcessKey()"));
 	_KEYMACRO(SysLog(L"Key=%ls", _FARKEY_ToName(Key)));
+	if (HostFileEditor && (Key == (KEY_CTRL + '=') || Key == (KEY_CTRL + VK_OEM_PLUS))) {
+		const std::wstring line = CurLine->GetString();
+		HostFileEditor->FollowFileLink(line.c_str(), line.size(), CurLine->GetCurPos());
+		return TRUE;
+	}
+	if (HostFileEditor && (Key == (KEY_CTRL + '-') || Key == (KEY_CTRL + VK_OEM_MINUS))) {
+		HostFileEditor->ReturnFromFileLink();
+		return TRUE;
+	}
 	int CurPos, CurVisPos, I;
 	CurPos = CurLine->GetCurPos();
 	CurVisPos = CurLine->GetCellCurPos();

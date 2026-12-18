@@ -42,10 +42,10 @@ UNICODE_LITERAL(catHrdAttrDescription, u"description")
     <annotation/>
     <location link=""/>
   </package>
-  <type name="">
+  <type name="" spellcheck-text="">
     <annotation/>
     <import type=""/>
-    <region name="" parent="" description=""/>
+    <region name="" parent="" description="" spellcheck=""/>
     <entity name="" value=""/>
     <scheme name="" if="" unless="">
       <annotation/>
@@ -54,7 +54,7 @@ UNICODE_LITERAL(catHrdAttrDescription, u"description")
         <symb name="" region=""/>
       </keywords>
       <regexp match="" region="" priority=""/>
-      <block start="" end="" scheme="" priority="" content-priority="" inner-region="" region=""/>
+      <block start="" end="" scheme="" priority="" content-priority="" inner-region="" close-nested="" region=""/>
       <inherit scheme="">
         <virtual scheme="" subst-scheme=""/>
       </inherit>
@@ -88,6 +88,7 @@ UNICODE_LITERAL(hrcPackageAttrGroup, u"group")
 UNICODE_LITERAL(hrcPackageAttrGlobal, u"global")
 UNICODE_LITERAL(hrcTagType, u"type")
 UNICODE_LITERAL(hrcTypeAttrName, u"name")
+UNICODE_LITERAL(hrcTypeAttrSpellcheckText, u"spellcheck-text")
 UNICODE_LITERAL(hrcTagImport, u"import")
 UNICODE_LITERAL(hrcImportAttrType, u"type")
 UNICODE_LITERAL(hrcTagRegion, u"region")
@@ -124,6 +125,7 @@ UNICODE_LITERAL(hrcBlockAttrScheme, u"scheme")
 UNICODE_LITERAL(hrcBlockAttrPriority, u"priority")
 UNICODE_LITERAL(hrcBlockAttrContentPriority, u"content-priority")
 UNICODE_LITERAL(hrcBlockAttrInnerRegion, u"inner-region")
+UNICODE_LITERAL(hrcBlockAttrCloseNested, u"close-nested")
 UNICODE_LITERAL(hrcBlockAttrMatch, u"match")
 UNICODE_LITERAL(hrcTagInherit, u"inherit")
 UNICODE_LITERAL(hrcInheritAttrScheme, u"scheme")

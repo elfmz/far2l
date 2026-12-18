@@ -40,6 +40,13 @@ class FileType
   */
   [[nodiscard]] const UnicodeString& getDescription() const;
 
+  /** Unmarked text of this type is prose for spell checking.
+      Set from <code>spellcheck-text="yes"</code> on the loaded <code>&lt;type&gt;</code>.
+      Absent, or any other value, leaves this false. Not an HRC parameter:
+      #enumParams does not list it, and hrcsettings does not change it.
+  */
+  [[nodiscard]] bool getSpellcheckText() const;
+
   void addParam(const UnicodeString& name, const UnicodeString* value);
   void addParam(const UnicodeString& name, const UnicodeString& value);
 

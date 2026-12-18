@@ -24,7 +24,6 @@ const UnicodeString DHotkey("hotkey");
 const UnicodeString DFavorite("favorite");
 const UnicodeString DFirstLines("firstlines");
 const UnicodeString DFirstLineBytes("firstlinebytes");
-const UnicodeString DSpellcheckText("spellcheck-text");
 
 FarEditor::FarEditor(PluginStartupInfo* inf, ParserFactory* pf, SpellChecker& checker,
                      const bool& checkStringLiterals,
@@ -139,9 +138,6 @@ void FarEditor::reloadTypeSettings()
   if (value != nullptr && value->equals(&DTop)) {
     crossZOrder = 1;
   }
-
-  value = def->getParamValue(DSpellcheckText);
-  spellcheckTextByDefault = value != nullptr && value->equals(&DYes);
 
   // installs custom file properties
   backparse = ftype->getParamValueInt(DBackparse, backparse);

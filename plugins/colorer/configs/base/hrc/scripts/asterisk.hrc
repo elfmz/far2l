@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE hrc PUBLIC "-//Cail Lomecb//DTD Colorer HRC take5//EN"
+  "http://colorer.sf.net/2003/hrc.dtd">
+<hrc version="take5" xmlns="http://colorer.sf.net/2003/hrc"
+     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd">
+  <type name="asterisk">
+    <annotation>
+      <documentation>
+        Asterisk dialplan (extensions.conf).
+        https://docs.asterisk.org/Configuration/Dialplan/
+      </documentation>
+      <contributors><![CDATA[
+        Aleksey Dobrunov <ctapmex@ctapmex.com>
+      ]]></contributors>
+    </annotation>
+
+    <import type="def"/>
+
+    <region name="Comment" parent="def:Comment"/>
+    <region name="Directive" parent="def:Directive"/>
+    <region name="Context" parent="def:Function"/>
+    <region name="Exten" parent="def:Parameter"/>
+    <region name="Priority" parent="def:Number"/>
+    <region name="Label" parent="def:Label"/>
+    <region name="App" parent="def:KeywordStrong"/>
+    <region name="Func" parent="def:Keyword"/>
+    <region name="Var" parent="def:Var"/>
+    <region name="Expr" parent="def:VarStrong"/>
+    <region name="Operator" parent="def:Operator"/>
+
+    <!-- ${} and $[] nest; a missing closer stops at the end of the line -->
+    <scheme name="subst">
+      <block start="/(\$\{)/" end="/(\})|$/" scheme="value" region="Var"
+             region00="def:SymbolStrong" region01="def:PairStart"
+             region10="def:SymbolStrong" region11="def:PairEnd"/>
+      <block start="/(\$\[)/" end="/(\])|$/" scheme="value" region="Expr"
+             region00="def:SymbolStrong" region01="def:PairStart"
+             region10="def:SymbolStrong" region11="def:PairEnd"/>
+    </scheme>
+
+    <scheme name="brackets">
+      <regexp match="/\\./" region0="def:StringContent"/>
+      <regexp match="/;.*$/" region0="Comment"/>
+      <inherit scheme="subst"/>
+      <block start="/(\{)/" end="/(\})|$/" scheme="value"
+             region00="def:Symbol" region01="def:PairStart"
+             region10="def:Symbol" region11="def:PairEnd"/>
+      <block start="/(\()/" end="/(\))|$/" scheme="value"
+             region00="def:Symbol" region01="def:PairStart"
+             region10="def:Symbol" region11="def:PairEnd"/>
+      <block start="/(\[)/" end="/(\])|$/" scheme="brackets"
+             region00="def:Symbol" region01="def:PairStart"
+             region10="def:Symbol" region11="def:PairEnd"/>
+      <regexp match="/[\)\}\]]/" region0="def:Error" priority="low"/>
+    </scheme>
+
+    <scheme name="string">
+      <regexp match="/\\./" region0="def:StringContent"/>
+      <inherit scheme="subst"/>
+    </scheme>
+
+    <scheme name="value">
+      <inherit scheme="brackets"/>
+      <block start="/(&quot;)/" end="/(&quot;)|$/" scheme="string" region="def:String"
+             region00="def:StringEdge" region01="def:PairStart"
+             region10="def:StringEdge" region11="def:PairEnd"/>
+      <regexp match="/([A-Za-z_][\w]*)(\()?=/" region1="Func"/>
+      <regexp match="/\b\d+\b/" region0="def:Number"/>
+      <keywords ignorecase="yes" region="def:BooleanConstant">
+        <word name="yes"/>
+        <word name="no"/>
+        <word name="true"/>
+        <word name="false"/>
+      </keywords>
+    </scheme>
+
+    <!-- priority[(label)],Application after the extension pattern or after same => -->
+    <scheme name="appTail">
+      <regexp match="/\s*([A-Za-z0-9_]+)(?:(\()([A-Za-z_][\w]*)(\)))?\s*(,)?=/"
+              region1="Priority" region2="def:PairStart" region3="Label" region4="def:PairEnd"/>
+      <regexp match="/(,)(\s*)([A-Za-z_][\w]*)/" region1="def:Symbol" region3="App"/>
+      <inherit scheme="value"/>
+    </scheme>
+
+    <scheme name="extenBody">
+      <block start="/~(\s*)/" end="/,|$/" scheme="brackets" region="Exten" inner-region="yes" region10="def:Symbol"/>
+      <inherit scheme="appTail"/>
+    </scheme>
+
+    <scheme name="sameBody">
+      <inherit scheme="appTail"/>
+    </scheme>
+
+    <scheme name="includeBody">
+      <regexp match="/\\./" region0="def:StringContent"/>
+      <regexp match="/;.*$/" region0="Comment"/>
+      <block start="/(&quot;)/" end="/(&quot;)|$/" scheme="def:empty" region="def:String"
+             region00="def:StringEdge" region01="def:PairStart"
+             region10="def:StringEdge" region11="def:PairEnd"/>
+      <block start="/(&lt;)/" end="/(&gt;)|$/" scheme="def:empty" region="def:Path"
+             region01="def:PairStart" region11="def:PairEnd"/>
+      <regexp match="/\S+/" region0="def:Path"/>
+    </scheme>
+
+    <scheme name="asterisk">
+      <regexp match="/\\./" region0="def:StringContent"/>
+      <regexp match="/;.*$/" region0="Comment"/>
+
+      <block start="/^\s*(\[)/" end="/(\])/" scheme="def:empty" region="Context"
+             region00="def:Symbol" region01="def:PairStart"
+             region10="def:Symbol" region11="def:PairEnd"/>
+
+      <block start="/^\s*(#(?:include|tryinclude|exec))\b/" end="/$/" scheme="includeBody"
+             region01="Directive"/>
+
+      <block start="/^\s*(exten)\s*(=&gt;)/" end="/$/" scheme="extenBody"
+             region01="Directive" region02="Operator"/>
+
+      <block start="/^\s*(same)\s*(=&gt;)/" end="/$/" scheme="sameBody"
+             region01="Directive" region02="Operator"/>
+
+      <regexp match="/^\s*(include|switch|ignorepat|autohints)\s*(=&gt;)/"
+              region1="Directive" region2="Operator"/>
+
+      <block start="/^\s*([A-Za-z_][\w.\-]*)\s*(=&gt;|=)/" end="/$/" scheme="value"
+             region01="Var" region02="Operator"/>
+    </scheme>
+  </type>
+</hrc>
+<!--
+Copyright (C) 2026 Aleksey Dobrunov <ctapmex@ctapmex.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->

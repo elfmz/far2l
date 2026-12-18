@@ -4,8 +4,6 @@
 
 namespace
 {
-const UnicodeString spellcheckTextParam("spellcheck-text");
-const UnicodeString spellcheckTextYes("yes");
 const UnicodeString plainTextType("text");
 
 // Adjacent camelCase parts share a boundary: prefer the part holding the character under
@@ -83,25 +81,32 @@ void FarEditor::setSpellFileOptions(std::optional<std::wstring> path, std::strin
 bool FarEditor::schemeSpellcheckText(const Scheme* scheme) const
 {
   // Top-level spans carry no scheme, so they belong to the editor's file type.
+  // spellcheck-text is a type attribute, not an HRC parameter.
   const auto* type = scheme != nullptr ? scheme->getFileType() : getFileType();
-  const auto* value = type != nullptr ? type->getParamValue(spellcheckTextParam) : nullptr;
-  if (value == nullptr) {
-    return spellcheckTextByDefault;
-  }
-  return value->compare(spellcheckTextYes) == 0;
+  return type != nullptr && type->getSpellcheckText();
 }
 
 FarEditor::SpellSpan FarEditor::classifySpellSpan(const LineRegion& span) const
 {
   const auto* region = span.region;
-  const Region* decider = region;
-  while (decider != nullptr && decider->getSpellcheck() == Region::Spellcheck::Inherit) {
-    decider = decider->getParent();
-  }
-  if (decider != nullptr) {
-    // The option lifts only the "no" of def:String itself, not of its more specific parts.
-    return decider->getSpellcheck() == Region::Spellcheck::Yes || (checkStringLiterals && decider == stringRegion)
-        ? SpellSpan::Prose : SpellSpan::Boundary;
+  if (region != nullptr) {
+    const auto decision = region->getSpellcheckDecision();
+    if (decision == Region::Spellcheck::Yes) {
+      return SpellSpan::Prose;
+    }
+    if (decision == Region::Spellcheck::No) {
+      // The option lifts only the "no" of def:String itself, not of its more specific parts.
+      if (checkStringLiterals) {
+        const Region* decider = region;
+        while (decider != nullptr && decider->getSpellcheck() == Region::Spellcheck::Inherit) {
+          decider = decider->getParent();
+        }
+        if (decider == stringRegion) {
+          return SpellSpan::Prose;
+        }
+      }
+      return SpellSpan::Boundary;
+    }
   }
 
   const bool gap = region == nullptr || (textRegion != nullptr && region->hasParent(textRegion));

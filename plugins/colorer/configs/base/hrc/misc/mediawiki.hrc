@@ -6,7 +6,7 @@
 	xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd"
  >
 
-<type name="mediawiki">
+<type name="mediawiki" spellcheck-text="yes">
 	<annotation><documentation>
 		MediaWiki syntax description
 		http://www.mediawiki.org/wiki/Help:Formatting
@@ -14,7 +14,6 @@
 		Small parts based on markdown.hrc by Roman Kuzmin
 	</documentation><contributors><![CDATA[
 		Vladimir Panteleev <thecybershadow@gmail.com>
-		Aleksey Dobrunov <ctapmex@ctapmex.com>
 	]]></contributors></annotation>
 
 	<region name="Italic"        parent="def:StringEdge" spellcheck="yes" description="''Italic'' text"/>
@@ -22,7 +21,7 @@
 	<region name="ItalicBold"    parent="def:Label" spellcheck="yes" description="'''''Bold and italic''''' text"/>
 	<region name="Heading"       parent="def:Keyword" spellcheck="yes" description="== Heading text =="/>
 	<region name="ListText"      parent="def:Number" spellcheck="yes" description="* List text"/>
-	<region name="Preformatted"  parent="def:Directive" spellcheck="no" description="Preformatted text"/>
+	<region name="Preformatted"  parent="def:Directive"      description="Preformatted text"/>
 	<region name="LinkText"      parent="def:Tag" spellcheck="yes" description="[[Wiki|link]] or [http://external link]"/>
 	<region name="Template"      parent="def:Label"          description="{{Template}}"/>
 	<region name="Parameter"     parent="def:Number"         description="{{{TemplateParameter}}}"/>

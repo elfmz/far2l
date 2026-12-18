@@ -194,6 +194,10 @@
         <firstline weight='2'>/^\#!\S*.+python/</firstline>
         <firstline>/^("""|import)/</firstline>
     </prototype>
+    <prototype name="requirements" group="main" description="Python requirements">
+        <location link="scripts/requirements.hrc" />
+        <filename weight="3">/requirements[^/]*\.txt$/i</filename>
+    </prototype>
     <prototype name="cython" group="main" description="Cython">
         <location link="base/cython.hrc" />
         <filename>/\.(pyx|pxd|pxi)$/i</filename>
@@ -329,7 +333,6 @@
         <filename>/\.[^ptr]??html?$/i</filename>
         <firstline>/^\s*&lt;((!DOCTYPE\s+)?HTML|!\-\-)/i</firstline>
         <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
             <param name="conditional-comments" value="true" description="IE conditional comments" />
             <param name="html-pairs" value="true" description="Highlighting some known HTML Pair tags. Please, use &lt; /&gt; syntax for singles like p, td, tr etc.." />
         </parameters>
@@ -406,7 +409,6 @@
         <firstline>/^&lt;\?(php)/</firstline>
         <firstline weight='2'>/^#!\S*(php)/</firstline>
         <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
             <param name="posix-re" value="false" description='Use eregs highlightning' />
             <param name="include-base-consts" value="true" description='PHP Predefined Constants' />
             <param name="docblock" value="true" description="DocBlock highlightning" />
@@ -740,6 +742,10 @@
         <location link="scripts/avisynth.hrc" />
         <filename>/\.avsi?$/i</filename>
     </prototype>
+    <prototype name="asterisk" group="scripts" description="Asterisk dialplan">
+        <location link="scripts/asterisk.hrc" />
+        <filename weight="4">/^extensions[^\/]*\.conf$/i</filename>
+    </prototype>
     <prototype name="config" group="scripts" description="Config, INI and CTL">
         <location link="scripts/config.hrc" />
         <filename>/\.(ctl|tpl|ini|cfg|inf|srg|conf|types|tab|dof|dsk|lng|editorconfig)$/i</filename>
@@ -783,16 +789,10 @@
     <prototype name="markdown" group="scripts" description="markdown">
         <location link="misc/markdown.hrc" />
         <filename>/\.(text|md|markdown)$/i</filename>
-        <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
-        </parameters>
     </prototype>
     <prototype name="typst" group="scripts" description="Typst">
         <location link="misc/typst.hrc" />
         <filename>/\.typ$/i</filename>
-        <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
-        </parameters>
     </prototype>
     <prototype name="mdx" group="scripts" description="MDX">
         <location link="inet/mdx.hrc" />
@@ -936,9 +936,6 @@
     <prototype name="TeX" group="scripts" description="TeX">
         <location link="scripts/tex.hrc" />
         <filename>/\.(tex|cls|sty|ltx|ltr|dtx)$/i</filename>
-        <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
-        </parameters>
     </prototype>
     <prototype name="graphviz" group="scripts" description="GraphViz dot">
         <location link="scripts/graphviz.hrc" />
@@ -1209,6 +1206,10 @@
         <filename>/^jsconfig\.json$/i</filename>
         <filename>/^tsconfig(\.[^/]+)?\.json$/i</filename>
     </prototype>
+    <prototype name="jsonl" group="scripts" description="JSON Lines / NDJSON">
+        <location link="rare/jsonl.hrc" />
+        <filename>/\.(jsonl|ndjson|jsonlines|ldjson)$/i</filename>
+    </prototype>
     <prototype name="ipynb" group="scripts" description="Jupyter Notebook">
         <location link="rare/ipynb.hrc" />
         <filename>/\.ipynb$/i</filename>
@@ -1272,9 +1273,6 @@
     <prototype name="mediawiki" group="other" description="MediaWiki">
         <location link="misc/mediawiki.hrc" />
         <filename>/\.(mw|mediawiki)$/i</filename>
-        <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
-        </parameters>
     </prototype>
     <prototype name="go-template" group="misc" description="Go Template">
         <location link="misc/go-template.hrc"/>
@@ -1305,16 +1303,12 @@
         <location link="misc/text.hrc" />
         <filename>/(read\.?me|\.txt$|\.rus|\.nfo|\.log|.*install.*|.*ChangeLog.*|AUTHORS|COPYING|FAQ|LICENSE|TODO$)/i</filename>
         <filename>/\.spo/ix</filename>
-        <parameters>
-            <param name="spellcheck-text" value="yes" description="Unmarked text is prose for spell checking" />
-        </parameters>
     </prototype>
 
     <prototype name="default" group="other" description="default type">
         <location link="base/default.hrc" />
         <filename weight='1'>//</filename>
         <parameters>
-            <param name="spellcheck-text" value="no" description="Unmarked text is prose for spell checking" />
             <!-- firstline -->
             <param name='firstlines' value='4' description="lines for 'firstline'" />
             <param name='firstlinebytes' value='500' description="bytes for 'firstline'" />

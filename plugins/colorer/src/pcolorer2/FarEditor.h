@@ -165,7 +165,6 @@ class FarEditor : public LineSource
   std::optional<std::wstring> spellFilePath;
   std::string spellLanguageOverride;
   bool spellAsPlainText = false;
-  bool spellcheckTextByDefault = false;
   const Region* stringRegion = nullptr;
   const Region* commentRegion = nullptr;
   const Region* textRegion = nullptr;

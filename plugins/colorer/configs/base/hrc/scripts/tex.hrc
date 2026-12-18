@@ -4,7 +4,7 @@
 <hrc version="take5" xmlns="http://colorer.sf.net/2003/hrc"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd">
-   <type name="TeX">
+   <type name="TeX" spellcheck-text="yes">
 
       <annotation><documentation>
         TeX definitions
@@ -14,13 +14,12 @@
         Sergei Remizov <remizov@mail.cplire.ru>
         Mike Golub     <golub@aha.ru>
         Sergiy Zuban <sezal@ukr.net>
-        Aleksey Dobrunov <ctapmex@ctapmex.com>
       ]]></contributors>
       </annotation>
 
       <import type="def"/>
 
-      <region name="Formula" parent="Insertion" spellcheck="no"/>
+      <region name="Formula" parent="Insertion"/>
       <region name="Comment" parent="Comment"/>
       <region name="Symb" parent="Symbol"/>
       <region name="Word" parent="Keyword"/>
@@ -117,7 +116,7 @@
                 region03="Word" region13="Word"/>
 
          <block start="/((\\(begin)\s*\{(lstlisting)\}))/" end="/(\\(end)\s*\{(lstlisting)\})/x"
-                scheme="def:empty" region="BooleanConstant"
+                scheme="def:Comment" region="BooleanConstant"
                 region01="PairStart" region10="PairEnd"
                 region02="Word" region03="Word" region04="Label"
                 region05="Text"

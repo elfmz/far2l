@@ -41,8 +41,8 @@
     <region name="Character" parent="String" description="Single character"/>
     <region name="CharacterContent" parent="Character" description="Character Content"/>
 
-    <region name="Comment" parent="Syntax" spellcheck="yes" description="Comment"/>
-    <region name="CommentContent" parent="Comment" description="Comment Content"/>
+    <region name="Comment" spellcheck="yes" parent="Syntax"  description="Comment"/>
+    <region name="CommentContent" spellcheck="yes" parent="Comment" description="Comment Content"/>
     <region name="LineComment" parent="Comment"  description="Single Line Comment"/>
     <region name="CommentEdge" parent="Comment" spellcheck="no" description="Comment edges"/>
     <region name="CommentDoc" parent="Comment" description="In-Source Documentation comments"/>
@@ -107,8 +107,8 @@
     <region name="Error" description="Syntax error"/>
     <region name="ErrorText" parent="Error" description="Potentially bad text"/>
 
-    <region name="TODO" parent="Error" spellcheck="yes" description="TODO notes"/>
-    <region name="Debug" parent="Error" spellcheck="yes" description="DEBUG notes"/>
+    <region name="TODO" spellcheck="yes" parent="Error" description="TODO notes"/>
+    <region name="Debug" spellcheck="yes" parent="Error" description="DEBUG notes"/>
 
 
     <entity name="neverMatch" value="$neverMore^"/>

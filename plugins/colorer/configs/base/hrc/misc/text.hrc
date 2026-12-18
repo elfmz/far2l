@@ -7,11 +7,11 @@
 <!--
     Text Files
 -->
-   <type name="text">
+   <type name="text" spellcheck-text="yes">
 
       <import type="def"/>
 
-      <region name="Section" parent="def:Outlined" spellcheck="yes"/>
+      <region name="Section" parent="def:Outlined"/>
       <region name="Word" parent="def:Syntax" spellcheck="yes"/>
       <region name="String" parent="def:String" spellcheck="yes"/>
 

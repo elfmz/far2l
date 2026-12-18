@@ -19,6 +19,17 @@
 #include "PathHelpers.h"
 #include "sudo.h"
 #include <os_call.hpp>
+#include <cerrno>
+
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
+#elif defined(__APPLE__)
+#include <stdio.h>
+#endif
 
 template <class CHAR_T>
 	static DWORD EvaluateAttributesT(uint32_t unix_mode, const CHAR_T *name)
@@ -225,13 +236,38 @@ extern "C"
 
 	BOOL WINPORT(MoveFile)(LPCWSTR ExistingFileName, LPCWSTR NewFileName )
 	{
+		const std::string src = ConsumeWinPath(ExistingFileName);
+		const std::string dst = ConsumeWinPath(NewFileName);
+
 		struct stat s;
-		if (os_call_int(sdc_stat, ConsumeWinPath(NewFileName).c_str(), &s)==0) {
+		// lstat, а не stat: висячий симлинк-приёмник тоже считается занятым
+		if (os_call_int(sdc_lstat, dst.c_str(), &s)==0) {
 			WINPORT(SetLastError)(ERROR_ALREADY_EXISTS);
 			return false;
 		}
 
-		return (os_call_int(sdc_rename, ConsumeWinPath(ExistingFileName).c_str(), ConsumeWinPath(NewFileName).c_str())==0);
+		// атомарный no-replace: отдельная проверка не защищает от гонки,
+		// а rename() молча заменяет приёмник, появившийся после проверки
+#ifdef __linux__
+#ifdef SYS_renameat2
+		if (syscall(SYS_renameat2, AT_FDCWD, src.c_str(), AT_FDCWD, dst.c_str(), RENAME_NOREPLACE)==0)
+			return true;
+		if (errno==EEXIST) {
+			WINPORT(SetLastError)(ERROR_ALREADY_EXISTS);
+			return false;
+		}
+#endif
+#elif defined(__APPLE__)
+		if (renamex_np(src.c_str(), dst.c_str(), RENAME_EXCL)==0)
+			return true;
+		if (errno==EEXIST) {
+			WINPORT(SetLastError)(ERROR_ALREADY_EXISTS);
+			return false;
+		}
+#endif
+		// старый kernel без RENAME_NOREPLACE, прочая ОС или отказ в доступе
+		// (sudo-режим): обычный rename после проверки выше
+		return (os_call_int(sdc_rename, src.c_str(), dst.c_str())==0);
 	}
 
 	BOOL WINPORT(MoveFileEx)(LPCWSTR ExistingFileName, LPCWSTR NewFileName,DWORD dwFlags)

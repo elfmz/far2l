@@ -24,6 +24,7 @@
       <region name="XmlContent" parent="def:String"/>
       <region name="StandardType" parent="def:Keyword"/>
       <region name="StandardProperty" parent="def:Identifier"/>
+      <region name="RegExp" parent="def:String" spellcheck="no"/>
 
       <scheme name="jComment">
          <keywords region="CommentContent">
@@ -47,9 +48,20 @@
 
       <scheme name="jsMETA"/>
 
-      <scheme name="RE">
+      <scheme name="QuotedString">
+         <regexp match="/\\u[0-9A-Fa-f]{4}/" region0="StringContent"/>
+         <regexp match="/\\x[0-9A-Fa-f]{2}/" region0="StringContent"/>
          <regexp match="/\\./" region0="StringContent"/>
          <inherit scheme="jsMETA"/>
+      </scheme>
+
+      <scheme name="DoubleQuotedString">
+         <regexp match="/\\u[0-9A-Fa-f]{4}/" region0="StringContent"/>
+         <inherit scheme="c:StringContent"/>
+      </scheme>
+
+      <scheme name="RE">
+         <inherit scheme="QuotedString"/>
       </scheme>
 
       <scheme name="actionscript">
@@ -71,15 +83,17 @@
 <!-- Numbers -->
          <inherit scheme="def:Number"/>
 <!-- Strings -->
-         <inherit scheme="c:String"/>
-         <block start="/\x27/" end="/\x27/" scheme="RE" region="String"/>
+         <inherit scheme="c:String">
+            <virtual scheme="c:StringContent" subst-scheme="DoubleQuotedString"/>
+         </inherit>
+         <block start="/\x27/" end="/\x27/" scheme="QuotedString" region="String"/>
 
          <block start="/( [\=\!]\~ |
                          [^&lt;\]\}\)\+\-\w\s\/] |
                          \bif | ~)
                          \s* ((\/)) [^\/]?= /x"
                          end="/(\y2[cmiogxes]*)/x" scheme="RE"
-                         region="String" region01="Symbol" region02="StringEdge"
+                         region="RegExp" region01="Symbol" region02="StringEdge"
                          region03="PairStart" region10="StringEdge" region11="PairEnd"/>
 
 <!-- Generics -->

@@ -7,11 +7,13 @@
 <!--
     Text Files
 -->
-   <type name="text">
+   <type name="text" spellcheck-text="yes">
 
       <import type="def"/>
 
       <region name="Section" parent="def:Outlined"/>
+      <region name="Word" parent="def:Syntax" spellcheck="yes"/>
+      <region name="String" parent="def:String" spellcheck="yes"/>
 
       <scheme name="LabelScheme">
          <keywords region="Label">
@@ -95,19 +97,20 @@
 
 <!-- inet address -->
          <inherit scheme="NetAddresses"/>
-         <inherit scheme="Apost"/>
+         <regexp match="/\w(')[avDLSTMdstml]/" region1="String"/>
          <regexp match="/^\s{0,8} \M (\d[\d\.\-]* \s[^\d.]+) /x" region1="Section"/>
 <!-- speedup by
         Andrzej Novosiolov <andrzej.Novosiolov@p4.f201.n463.z2.fidonet.org> :)
    -->
-         <regexp match="/([A-Za-z\x80-\xFF][A-Za-z\x80-\xFF\s]+)\M [\s;=+-*&amp;\|^\(\)\[\],\.\-!\~\%\{\}?_]|$/x" region1="Syntax"/>
+         <regexp match="/([A-Za-z\x80-\xFF][A-Za-z\x80-\xFF\s]+)\M [\s;=+-*&amp;\|^\(\)\[\],\.\-!\~\%\{\}?_]|$/x" region1="Word"/>
 <!-- Date, Time -->
          <inherit scheme="Date"/>
          <inherit scheme="Time"/>
 <!-- Numbers -->
          <regexp match="/\b(\d{0,10}[\,\.]?\d{0,10}([eE][\-\+]?\d+)?)\b/" region0="Number"/>
          <regexp match="/``.*?''/" region0="String"/>
-         <inherit scheme="StandardString"/>
+         <regexp match="/(?{def:StringEdge}&#34;) (?{String}.*?) (?{def:StringEdge}&#34;)/ix"/>
+         <regexp match="/(?{def:StringEdge}') (?{String}.*?) (?{def:StringEdge}')/ix"/>
          <inherit scheme="LabelScheme"/>
          <inherit scheme="SymbolScheme"/>
       </scheme>

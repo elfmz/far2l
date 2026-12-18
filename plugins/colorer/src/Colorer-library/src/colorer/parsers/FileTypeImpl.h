@@ -42,6 +42,8 @@ class FileType::Impl
   const UnicodeString& getGroup() const;
   [[nodiscard]]
   const UnicodeString& getDescription() const;
+  [[nodiscard]]
+  bool getSpellcheckText() const;
 
   void setName(const UnicodeString& param_name);
   void setGroup(const UnicodeString& group_name);
@@ -101,6 +103,8 @@ class FileType::Impl
   UnicodeString group;
   UnicodeString description;
   bool isPackage {false};
+  /** Unmarked text is prose. Set from <code>type/@spellcheck-text</code>. */
+  bool spellcheck_text {false};
   SchemeImpl* baseScheme {nullptr};
 
   std::vector<FileTypeChooser> chooserVector;

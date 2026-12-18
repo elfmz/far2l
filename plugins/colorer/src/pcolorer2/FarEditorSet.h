@@ -103,6 +103,11 @@ struct Options
   bool rEnabled;
   bool drawPairs;
   bool drawSyntax;
+  bool spellingEnabled;
+  bool liveSpelling;
+  bool checkStringLiterals;
+  std::string spellLanguage;
+  std::wstring spellExcludeMask;
   int viewerColoring;
   bool oldOutline;
   bool TrueModOn;
@@ -131,6 +136,7 @@ class FarEditorSet
 
   /** Shows editor actions menu */
   void openMenu(bool fullMenu = true);
+  void openSpellingMenu();
   /** Shows plugin's configuration dialog */
   void configure(bool fromEditor);
 
@@ -192,22 +198,27 @@ class FarEditorSet
 
   /** Shows dialog of file type selection */
   void chooseType();
+  const wchar_t* spellingMenuStatus(const FarEditor& editor, bool excluded) const;
+  bool togglePlainTextSpelling(FarEditor& editor, const std::wstring& path);
+  bool toggleSpellingSetting(FarEditor& editor, bool& option, const char* key);
+  void chooseSpellLanguage(FarEditor& editor, const std::wstring* path);
+  void configureSpellExclusions(FarEditor& editor);
+  bool syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
+  bool isSpellingExcluded(const std::wstring& path);
+  bool shouldUnderlineSpelling(FarEditor& editor);
+  void setSpellExcludeMask(std::wstring mask);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
   void ApplySettingsToEditors();
-  /** writes the default settings in the registry*/
-  void SetDefaultSettings() const;
-  void SaveSettings() const;
+  bool SaveSettings(bool createOnly = false) const;
 
   /** Kills all currently opened editors*/
   void dropAllEditors(bool clean);
   /** kill the current editor*/
   void dropCurrentEditor(bool clean);
   /** Disables all plugin processing*/
-  void disableColorer();
-  /** Enables plugin processing*/
-  void enableColorer(bool fromEditor);
+  void disableColorer(bool saveSetting = true);
 
   bool useExtendedColors =false;
 
@@ -216,6 +227,7 @@ class FarEditorSet
   FileType* getFileTypeByIndex(int idx) const;
   void FillTypeMenu(ChooseTypeMenu* Menu, const FileType* CurFileType) const;
   static uUnicodeString getCurrentFileName();
+  static std::wstring getCurrentFilePath();
 
   // FarList for dialog objects
   FarList* buildHrcList() const;
@@ -237,6 +249,7 @@ class FarEditorSet
 
   void SaveChangedValueParam(HANDLE hDlg);
 
+  SpellChecker spellChecker;
   std::unordered_map<intptr_t, std::unique_ptr<FarEditor>> farEditorInstances;
   std::unordered_map<intptr_t, std::unique_ptr<FarViewer>> farViewerInstances;
   std::unique_ptr<ParserFactory> parserFactory;
@@ -257,6 +270,9 @@ class FarEditorSet
 
   int viewFirst = 0;  // 0 - init;  1 - first run view; 2 - first run editor
   std::string settingsIni;
+  std::string spellHistoryIni;
+  std::wstring lastSpellExcludePath;
+  bool lastSpellExcluded = false;
 };
 
 #endif

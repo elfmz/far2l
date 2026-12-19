@@ -14,10 +14,14 @@ markdown.hrc by Roman Kuzmin (nightroman), 2026-01-30
   (python, javascript, typescript, jsx, json, yaml, html, xml, css, sql,
   bash/sh, java, csharp, c, c++, go, rust, php, ruby, kotlin, lua,
   toml, diff). Use markdown2 for other languages.
+* A fence is three or more backticks or tildes. A closing fence uses the
+  same character, is at least as long as the opener, and has only
+  whitespace after the marker run.
 * A backtick fence's info string may not contain a backtick. ```code```
   stays a code span. A tilde fence may contain backticks in its info.
 * A closing fence ends the language scheme even if a string, comment,
-  or heredoc inside the fence is still open.
+  or heredoc inside the fence is still open. The same close ends a
+  generic or indented fallback fence if a Templater block is still open.
 * Opened spans are always colored.
 * Blockquotes are partially parsed.
 * List levels 4: only items are parsed.
@@ -144,9 +148,10 @@ Contributors:
 <entity name="Fence" value="(?:`{3,}[^`]*$|\~{3,}.*$)"/>
 <entity name="FenceMark" value="(?{FenceMark}(?:`{3,}|\~{3,}))"/>
 <entity name="FenceOpen" value="(^[ \t]*%Fence;)?=(?{start}^[ \t]*%FenceMark;)\s*[\{]?\s*"/>
-<entity name="FenceClose" value="(?{end}^[ \t]*(?{FenceMark}\y{FenceMark}))\s*$"/>
-<!-- 1-6 hashes, then a space or the end of the line. #Title is not a heading. -->
-<entity name="Head" value="#{1,6}(?: |$)"/>
+<!-- Close copies the opener run, then more of that same marker. ?= is Colorer lookahead. -->
+<entity name="FenceClose" value="(?{end}^[ \t]*(?:`?=(?{FenceMark}\y{FenceMark}`*)|\~?=(?{FenceMark}\y{FenceMark}\~*)))\s*$"/>
+<!-- 1-6 hashes, then a space, a tab, or the end of the line. #Title is not a heading. -->
+<entity name="Head" value="#{1,6}(?: |\t|$)"/>
 <entity name="ID" value="[a-zA-Z][a-zA-Z0-9_\-:.]*"/>
 <entity name="List1" value="(?:[*+\-]|\d+\.)\s+\S"/>
 <entity name="List2" value="(?:[*+\-:]|\d+\.)\s+\S"/>
@@ -167,6 +172,13 @@ Contributors:
 <entity name="Blank" value="^\s*$"/>
 <entity name="LEnd" value="^(?:%Top;|\s*%List2;|{,3}%Fence;|%i3;%Quote;|%s4;%Quote;|%s8;%Quote;|%s12;%Quote;)?="/>
 <entity name="PEnd" value="^(?:%Top;|%DelimRow;| {,3}:\s+\S|{,3}%Fence;|%i3;%Quote;)?="/>
+<!-- A body row has a pipe and does not start a new block. Zero-width: cell text stays in the row. -->
+<entity name="TableBody" value="^(%LEnd;)?!(?: {,3}[^|]*\|)?="/>
+<entity name="TableStop" value="%LEnd;|^(?: {,3}[^|]*\|)?!"/>
+<entity name="QuoteTableBody" value="^(?:[ \t]*%Quote;.*\|)?="/>
+<entity name="QuoteTableStop" value="^(?:[ \t]*%Quote;.*\|)?!"/>
+<!-- First unescaped | or end of row. Escape consumes \| so it stays in the cell. -->
+<entity name="CellEnd" value="\|?=|$"/>
 
 <scheme name="Escape">
   <regexp match="/(?{Escape}\\([\!\&quot;\#\$\%\&amp;\'\(\)\*\+\,\-\.\/\:\;\&lt;\=\&gt;\?\@\[\\\]\^\_\`\{\|\}\~]|$))/"/>
@@ -210,6 +222,18 @@ Contributors:
   />
 </scheme>
 
+<scheme name="CellTemplate2">
+  <inherit scheme="Escape"/>
+  <inherit scheme="Template2"/>
+</scheme>
+
+<scheme name="CellTemplate">
+  <block scheme="CellTemplate2"
+    start="/(?{start}(?{TemplateStart}&lt;%(?:\*|_\*?|-\*?)?))/"
+    end="/(?{end}(?{TemplateEnd}[_\-]?%&gt;))|\|?=|$/"
+  />
+</scheme>
+
 <!-- xml:Attribute waits for a quote, so a valueless name never ends. These stay on one line. -->
 <scheme name="HtmlAttrs">
   <regexp match="/\s+(?{xml:Attribute.name}[A-Za-z_:][A-Za-z0-9_.:\-]*)\s*(?{xml:Attribute.eq}=)\s*(?{xml:AttValue.start}&quot;)(?{xml:AttValue}[^&quot;]*)(?{xml:AttValue.end}&quot;)/"/>
@@ -223,6 +247,26 @@ Contributors:
 
   <block scheme="def:Comment" region="def:Comment"
     start="/(?{start}&lt;!--)/" end="/(?{end}--&gt;)/"
+  />
+  <!-- No complete tail on this line: do not enter the tag. $ keeps a match from crossing lines. -->
+  <block scheme="HtmlAttrs"
+    start="/(?{start}(?{xml:element.start.lt}&lt;)(?{xml:element.start.name}%ID;)\b)(%HtmlTail;)?=/"
+    end="/(?{end}(?{xml:element.start.gt}\/?&gt;))|$/"
+  />
+
+  <regexp match="/(?{xml:element.end.lt}&lt;\/)(?{xml:element.end.name}%ID;)(?{xml:element.end.gt}&gt;)/"/>
+
+</scheme>
+
+<scheme name="CellComment">
+  <inherit scheme="Escape"/>
+</scheme>
+
+<scheme name="CellHtml">
+  <regexp match="/(?{LinkMark}&lt;)(?{LinkDest}%URI;|%Email;)(?{LinkMark}&gt;)/"/>
+
+  <block scheme="CellComment" region="def:Comment"
+    start="/(?{start}&lt;!--)/" end="/(?{end}--&gt;)|%CellEnd;/"
   />
   <!-- No complete tail on this line: do not enter the tag. $ keeps a match from crossing lines. -->
   <block scheme="HtmlAttrs"
@@ -334,8 +378,8 @@ Contributors:
 
 <scheme name="fenced">
   <inherit scheme="fencedLang"/>
-  <block scheme="Template" region="Code"
-  start="/(?{start}^[ \t]*(?:(?{FenceMark}`{3,})[^`]*|(?{FenceMark}\~{3,}).*))$/" end="/(?{end}^[ \t]*(?{FenceMark}\y{FenceMark}))\s*$/"/>
+  <block scheme="Template" region="Code" close-nested="yes"
+  start="/(?{start}^[ \t]*(?:(?{FenceMark}`{3,})[^`]*|(?{FenceMark}\~{3,}).*))$/" end="/%FenceClose;/"/>
 </scheme>
 
 <scheme name="Base">
@@ -356,7 +400,7 @@ Contributors:
   start="/(?{start}(?{EmMark}\*))[^\s*]?=/" end="/[^\s*]?#1(?{end}(?{EmMark}\*))|%LEnd;/"/>
 
   <block scheme="StrongSpan" region="EmText"
-  start="/(?:^|\s?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%LEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -366,7 +410,7 @@ Contributors:
   start="/(?{start}(?{EmMark}\*))[^\s*]?=/" end="/[^\s*]?#1(?{end}(?{EmMark}\*))|%PEnd;/"/>
 
   <block scheme="PStrongSpan" region="EmText"
-  start="/(?:^|\s?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%PEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -389,7 +433,7 @@ Contributors:
   start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}\*\*))|%LEnd;/"/>
 
   <block scheme="UlStrongInner" region="StrongText"
-  start="/(?:^|\s?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%LEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -411,7 +455,7 @@ Contributors:
   start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}\*\*))|%PEnd;/"/>
 
   <block scheme="PUlStrongInner" region="StrongText"
-  start="/(?:^|\s?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%PEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -430,9 +474,8 @@ Contributors:
   GFM table rows: a span opened in a cell ends at the next cell | or at the
   end of the row, so a stray * or _ cannot color the following rows.
   An escaped \| is taken by Escape and does not end a span.
+  A raw | inside a code span stays in the span; the span still ends at the row.
 -->
-<entity name="CellEnd" value="\|?=|$"/>
-
 <scheme name="CellCodeSpan">
   <block scheme="Template" region="Code"
   start="/(?{start}`+)/" end="/(?{end}\y{start})|$/"/>
@@ -449,9 +492,9 @@ Contributors:
   <inherit scheme="Escape"/>
   <inherit scheme="CellCodeSpan"/>
   <inherit scheme="CellLinkSpan"/>
-  <inherit scheme="Template"/>
+  <inherit scheme="CellTemplate"/>
   <inherit scheme="HtmlBlock"/>
-  <inherit scheme="Html"/>
+  <inherit scheme="CellHtml"/>
   <!-- Mark trailing underscores for spelling without consuming text from the syntax rules. -->
   <regexp match="/(?:^|\s?#1)(?:[^\W_]+(?{WordEdge}_+)(?:$|\W))?=/"/>
 </scheme>
@@ -461,20 +504,20 @@ Contributors:
   start="/(?{start}(?{EmMark}\*))[^\s*]?=/" end="/[^\s*]?#1(?{end}(?{EmMark}\*))|%CellEnd;/"/>
 
   <block scheme="CellStrongSpan" region="EmText"
-  start="/(?:^|\s?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%CellEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{EmMark}_))[^\s_]?=/" end="/[^\s_]?#1(?{end}(?{EmMark}_))(?:$|\W?=)|%CellEnd;/"/>
 
   <inherit scheme="CellBase"/>
 </scheme>
 
 <scheme name="CStarStrongInner">
   <block scheme="CellBase" region="EmText"
-  start="/~(?{EmMark}\*)/" end="/(?{EmMark}\*)(\*\*)?=/"/>
+  start="/~(?{EmMark}\*)/" end="/(?{EmMark}\*)(\*\*)?=|%CellEnd;/"/>
   <inherit scheme="CellEmSpan"/>
 </scheme>
 
 <scheme name="CUlStrongInner">
   <block scheme="CellBase" region="EmText"
-  start="/~(?{EmMark}_)/" end="/(?{EmMark}_)(_{2})?=/" />
+  start="/~(?{EmMark}_)/" end="/(?{EmMark}_)(_{2})?=|%CellEnd;/" />
   <inherit scheme="CellEmSpan"/>
 </scheme>
 
@@ -483,7 +526,7 @@ Contributors:
   start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}\*\*))|%CellEnd;/"/>
 
   <block scheme="CUlStrongInner" region="StrongText"
-  start="/(?:^|\s?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%CellEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/(?{end}(?{StrongMark}__))(?:$|\W?=)|%CellEnd;/"/>
 
   <inherit scheme="CellBase"/>
 </scheme>
@@ -502,7 +545,7 @@ Contributors:
   start="/~/" end="/$/"/>
   <!-- A body row may omit the leading pipe: "a | b". Zero-width, so the cell text stays in TableRow. -->
   <block scheme="TableRow"
-  start="/^( {,3}[^|]*\|)?=/" end="/$/"/>
+  start="/%TableBody;/" end="/$/"/>
 </scheme>
 
 <!-- A quote line that is a delimiter starts the table. Later quote lines
@@ -512,7 +555,7 @@ Contributors:
   <!-- Zero-width, and only a quote line that has a pipe. A line without a
        pipe must not match here: a child match past the block end extends the block. -->
   <block scheme="QuoteTableRow"
-  start="/^( {,3}[^|]*\|)?=/" end="/$/"/>
+  start="/%QuoteTableBody;/" end="/$/"/>
 </scheme>
 
 <scheme name="QuoteTableRow">
@@ -524,7 +567,7 @@ Contributors:
   <!-- List item text never returns to the markdown scheme, so a delimiter
        row here opens the table. A paragraph already ends on that row. -->
   <block scheme="Table"
-  start="/^(%ListDelim;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/^(%ListDelim;)?=/" end="/%TableStop;/"/>
   <inherit scheme="Base"/>
   <inherit scheme="EmSpan"/>
   <inherit scheme="StrongSpan"/>
@@ -570,14 +613,14 @@ Contributors:
 <scheme name="Item3">
   <inherit scheme="HtmlBlock"/>
   <block scheme="QuoteTable"
-  start="/(%s12;%Quote; ?%DelimRow;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/(%s12;%Quote; ?%DelimRow;)?=/" end="/%QuoteTableStop;/"/>
   <block scheme="Quote" region="QuoteText"
   start="/(?{start}%s12;%QuoteMark;)/" end="/(?{end})\M(?:%Top;|^\s+%List1;|%x4;{,3}%Fence;|^ {10,11}%Fence;|%i11;%Quote;|%s12;%Quote;)/"/>
 
   <inherit scheme="fenced"/>
 
-  <block scheme="Template" region="Code"
-  start="/(?{start}%x12;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x12;(?{FenceMark}\y{FenceMark})\s*$)/"/>
+  <block scheme="Template" region="Code" close-nested="yes"
+  start="/(?{start}%x12;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x12;(?:`?=(?{FenceMark}\y{FenceMark}`*)|\~?=(?{FenceMark}\y{FenceMark}\~*))\s*$)/"/>
 
   <block scheme="Template" region="Code"
   start="/(?{start}^ {16,}|\t{4,})/" end="/(?{end})\M%i15;\S/"/>
@@ -601,14 +644,14 @@ Contributors:
 <scheme name="Item2">
   <inherit scheme="HtmlBlock"/>
   <block scheme="QuoteTable"
-  start="/(%s8;%Quote; ?%DelimRow;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/(%s8;%Quote; ?%DelimRow;)?=/" end="/%QuoteTableStop;/"/>
   <block scheme="Quote" region="QuoteText"
   start="/(?{start}%s8;%QuoteMark;)/" end="/(?{end})\M(?:%Top;|^\s+%List1;|%x4;{,2}%Fence;|^ {6,7}%Fence;|%i7;%Quote;|%s8;%Quote;)/"/>
 
   <inherit scheme="fenced"/>
 
-  <block scheme="Template" region="Code"
-  start="/(?{start}%x8;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x8;(?{FenceMark}\y{FenceMark})\s*$)/"/>
+  <block scheme="Template" region="Code" close-nested="yes"
+  start="/(?{start}%x8;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x8;(?:`?=(?{FenceMark}\y{FenceMark}`*)|\~?=(?{FenceMark}\y{FenceMark}\~*))\s*$)/"/>
 
   <block scheme="Template" region="Code"
   start="/(?{start}^ {12,}|\t{3,})/" end="/(?{end})\M%i11;\S/"/>
@@ -632,14 +675,14 @@ Contributors:
 <scheme name="Item">
   <inherit scheme="HtmlBlock"/>
   <block scheme="QuoteTable"
-  start="/(%s4;%Quote; ?%DelimRow;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/(%s4;%Quote; ?%DelimRow;)?=/" end="/%QuoteTableStop;/"/>
   <block scheme="Quote" region="QuoteText"
   start="/(?{start}%s4;%QuoteMark;)/" end="/(?{end})\M(?:%Top;|^\s+%List1;|%x4;%Fence;|^ {2,3}%Fence;|%i3;%Quote;|%s4;%Quote;)/"/>
 
   <inherit scheme="fenced"/>
 
-  <block scheme="Template" region="Code"
-  start="/(?{start}%x4;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x4;(?{FenceMark}\y{FenceMark})\s*$)/"/>
+  <block scheme="Template" region="Code" close-nested="yes"
+  start="/(?{start}%x4;(?:(?{FenceMark}`{3,})([^`]*)?=|(?{FenceMark}\~{3,})))/" end="/(?{end}%x4;(?:`?=(?{FenceMark}\y{FenceMark}`*)|\~?=(?{FenceMark}\y{FenceMark}\~*))\s*$)/"/>
 
   <block scheme="Template" region="Code"
   start="/(?{start}^ {8,}|\t{2,})/" end="/(?{end})\M%i7;\S/"/>
@@ -668,30 +711,30 @@ Contributors:
 
   <regexp match="/^(?{Rule}%Rule;)/"/>
 
-  <!-- ATX: a space or the end of the line after 1-6 hashes. #Title is not a heading.
-       Closing hashes need a space before them and use the opening level.
+  <!-- ATX: a space, a tab, or the end of the line after 1-6 hashes. #Title is not a heading.
+       Closing hashes need a space or tab before them and use the opening level.
        #?! so seven hashes are not a heading. -->
   <block scheme="Head" region="Head6Text"
-  start="/^(?{Head6Mark}#{6})#?!(?: |$)?=/" end="/( ?#1(?{Head6Mark}#+\s*))?$/"/>
+  start="/^(?{Head6Mark}#{6})#?!(?: |\t|$)?=/" end="/((?: |\t)?#1(?{Head6Mark}#+\s*))?$/"/>
   <block scheme="Head" region="Head5Text"
-  start="/^(?{Head5Mark}#{5})#?!(?: |$)?=/" end="/( ?#1(?{Head5Mark}#+\s*))?$/"/>
+  start="/^(?{Head5Mark}#{5})#?!(?: |\t|$)?=/" end="/((?: |\t)?#1(?{Head5Mark}#+\s*))?$/"/>
   <block scheme="Head" region="Head4Text"
-  start="/^(?{Head4Mark}#{4})#?!(?: |$)?=/" end="/( ?#1(?{Head4Mark}#+\s*))?$/"/>
+  start="/^(?{Head4Mark}#{4})#?!(?: |\t|$)?=/" end="/((?: |\t)?#1(?{Head4Mark}#+\s*))?$/"/>
 
   <block scheme="Head" region="Head3Text"
-  start="/^(?{Head3Mark}#{3})#?!(?: |$)?=(?{def:Outlined}.*)?=/" end="/( ?#1(?{Head3Mark}#+\s*))?$/"/>
+  start="/^(?{Head3Mark}#{3})#?!(?: |\t|$)?=(?{def:Outlined}.*)?=/" end="/((?: |\t)?#1(?{Head3Mark}#+\s*))?$/"/>
   <block scheme="Head" region="Head2Text"
-  start="/^(?{Head2Mark}#{2})#?!(?: |$)?=(?{def:Outlined}.*)?=/" end="/( ?#1(?{Head2Mark}#+\s*))?$/"/>
+  start="/^(?{Head2Mark}#{2})#?!(?: |\t|$)?=(?{def:Outlined}.*)?=/" end="/((?: |\t)?#1(?{Head2Mark}#+\s*))?$/"/>
   <block scheme="Head" region="Head1Text"
-  start="/^(?{Head1Mark}#)#?!(?: |$)?=(?{def:Outlined}.*)?=/" end="/( ?#1(?{Head1Mark}#+\s*))?$/"/>
+  start="/^(?{Head1Mark}#)#?!(?: |\t|$)?=(?{def:Outlined}.*)?=/" end="/((?: |\t)?#1(?{Head1Mark}#+\s*))?$/"/>
 
   <block scheme="Template" region="Code"
   start="/(?{start}^ {4,}|\t+)\S.*/" end="/(?{end})\M%i3;\S/"/>
 
   <inherit scheme="fenced"/>
 
-  <block scheme="Template" region="Code"
-  start="/(?{start}^[ \t]*(?:(?{FenceMark}`{3,})[^`]*|(?{FenceMark}\~{3,}).*))$/" end="/(?{end}^[ \t]*(?{FenceMark}\y{FenceMark}))\s*$/"/>
+  <block scheme="Template" region="Code" close-nested="yes"
+  start="/(?{start}^[ \t]*(?:(?{FenceMark}`{3,})[^`]*|(?{FenceMark}\~{3,}).*))$/" end="/%FenceClose;/"/>
 
   <block scheme="ReferenceDef" region="def:Outlined"
   start="/^(?{def:Outlined}(?{Reference}%Ref;))/" end="/$/"/>
@@ -699,7 +742,7 @@ Contributors:
   <regexp match="/^(?{Abbreviation}%Abbr;.*)/"/>
 
   <block scheme="QuoteTable"
-  start="/(%i3;%Quote; ?%DelimRow;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/(%i3;%Quote; ?%DelimRow;)?=/" end="/%QuoteTableStop;/"/>
 
   <block scheme="Quote" region="QuoteText"
   start="/(?{start}%i3;%QuoteMark;)/" end="/(?{end})%LEnd;/"/>
@@ -708,12 +751,12 @@ Contributors:
   start="/(?{start}%i3;%ListMark;)/" end="/(?{end})/"/>
 
   <!-- A leading pipe, or a delimiter row, opens Table.
-       Later lines stay in the table while they contain a pipe.
+       Later lines stay in the table while they contain a pipe and do not start a new block.
        A paragraph ends before a delimiter row, so "see foo | bar" is not a table. -->
   <block scheme="Table"
-  start="/^ {,3}\|?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/^ {,3}\|?=/" end="/%TableStop;/"/>
   <block scheme="Table"
-  start="/^(%DelimRow;)?=/" end="/^( {,3}[^|]*\|)?!/"/>
+  start="/^(%DelimRow;)?=/" end="/%TableStop;/"/>
 
   <regexp match="/^%DelimRow;/" region="Rule"/>
 

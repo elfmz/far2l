@@ -14,6 +14,7 @@
         Sergei Remizov <remizov@mail.cplire.ru>
         Mike Golub     <golub@aha.ru>
         Sergiy Zuban <sezal@ukr.net>
+        Aleksey Dobrunov <ctapmex@ctapmex.com>
       ]]></contributors>
       </annotation>
 
@@ -26,8 +27,11 @@
       <region name="Numb" parent="Number"/>
       <region name="Bracket" spellcheck="yes"/>
       <region name="EnvironmentName" parent="Bracket" spellcheck="no"/>
+      <region name="NonProseArg" parent="Bracket" spellcheck="no"/>
       <region name="Verbatim" spellcheck="no"/>
       <region name="LargeBracket" parent="Label"/>
+
+      <entity name="nonProseCmd" value="lstinputlisting|verbatiminput|bibliographystyle|addbibresource|includegraphics|RequirePackage|ProvidesPackage|ProvidesClass|ProvidesFile|documentclass|documentstyle|graphicspath|autoref|pageref|nameref|Nameref|labelcref|include|input|eqref|cref|Cref|vref|Vref|ref|label|Label|citep|citet|citeauthor|citeyear|citealp|citealt|Citep|Citet|Cite|cite|nocite|bibliography|usepackage|LoadClass|nolinkurl|href|url|path"/>
 
 
       <scheme name="Symbols">
@@ -97,6 +101,14 @@
          <inherit scheme="Symbols"/>
       </scheme>
 
+<!-- Brace arguments of these commands are filenames, keys, or URLs, not prose.
+     Optional [...] stays in this scheme so \includegraphics[width=5cm]{file} still parses. -->
+      <scheme name="nonProseArg">
+         <block start="/(\[)/" end="/(\])/" scheme="TeX" region="Bracket" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
+         <inherit scheme="quoters"/>
+         <inherit scheme="Symbols"/>
+      </scheme>
+
       <scheme name="TeX">
          <inherit scheme="eqn"/>
 
@@ -127,6 +139,9 @@
                 region01="Word" region11="Word"
                 region02="LargeBracket" region12="LargeBracket"
                 region03="Word" region13="Word"/>
+         <block start="/(\\)((?:%nonProseCmd;)\b)(\*?)\s*((?:\[[^\]]*\]\s*)*\{)?=/" end="/(\})/"
+                scheme="nonProseArg" region="NonProseArg" close-nested="yes"
+                region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region11="Symb"/>
          <inherit scheme="quoters"/>
          <block start="/(\$\$)/" end="/(\$\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
          <block start="/(\$)/" end="/(\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>

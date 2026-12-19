@@ -196,7 +196,7 @@
     </prototype>
     <prototype name="requirements" group="main" description="Python requirements">
         <location link="scripts/requirements.hrc" />
-        <filename weight="3">/requirements[^/]*\.txt$/i</filename>
+        <filename weight="3">/^requirements[^/]*\.txt$/i</filename>
     </prototype>
     <prototype name="cython" group="main" description="Cython">
         <location link="base/cython.hrc" />

@@ -44,7 +44,8 @@ void FarViewer::colorize(const ViewerInfo& vi)
                                static_cast<int>(lines.size()) - firstVisibleLine);
 
   if (!initialized) {
-    UnicodeString fileName(vi.FileName);
+    const UnicodeString fullName(vi.FileName);
+    const UnicodeString fileName(fullName, fullName.lastIndexOf('/') + 1);
     FileType* fileType = baseEditor->chooseFileType(&fileName);
     if (!fileType) {
       return;

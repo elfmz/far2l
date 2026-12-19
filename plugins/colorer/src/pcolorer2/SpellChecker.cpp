@@ -57,9 +57,24 @@ bool isMark(wchar_t ch)
   return category == CHAR_CATEGORY_Mc || category == CHAR_CATEGORY_Me || category == CHAR_CATEGORY_Mn;
 }
 
+// RFC 3986 scheme characters after the leading letter. The word scanner stops at
+// '+', '-', and '.', so a scheme such as myproto+https is otherwise split.
+bool isSchemeChar(wchar_t ch)
+{
+  return (ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z') || (ch >= L'0' && ch <= L'9') ||
+         ch == L'+' || ch == L'-' || ch == L'.';
+}
+
 bool isUrl(std::wstring_view text, size_t start, size_t end)
 {
-  return text.substr(end, 3) == L"://" || text.substr(start, 4) == L"www.";
+  if (text.substr(start, 4) == L"www.") {
+    return true;
+  }
+  size_t schemeEnd = end;
+  while (schemeEnd < text.size() && isSchemeChar(text[schemeEnd])) {
+    ++schemeEnd;
+  }
+  return text.substr(schemeEnd, 3) == L"://";
 }
 
 std::string localeTag(const char* locale)
@@ -213,6 +228,47 @@ struct SpellChecker::Enchant
     checkedWords.clear();
   }
 
+  void resetLibrary()
+  {
+    if (broker) {
+      freeBroker(broker);
+      broker = nullptr;
+    }
+    if (library) {
+      dlclose(library);
+      library = nullptr;
+    }
+    init = nullptr;
+    freeBroker = nullptr;
+    requestDict = nullptr;
+    listDicts = nullptr;
+    freeDict = nullptr;
+    checkWord = nullptr;
+    suggest = nullptr;
+    freeList = nullptr;
+  }
+
+  bool openLibrary(const char* name)
+  {
+    library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+    if (!library) {
+      return false;
+    }
+    if (loadSymbol(library, init, "enchant_broker_init") &&
+        loadSymbol(library, freeBroker, "enchant_broker_free") &&
+        loadSymbol(library, requestDict, "enchant_broker_request_dict") &&
+        loadSymbol(library, listDicts, "enchant_broker_list_dicts") &&
+        loadSymbol(library, freeDict, "enchant_broker_free_dict") &&
+        loadSymbol(library, checkWord, "enchant_dict_check") &&
+        loadSymbol(library, suggest, "enchant_dict_suggest") &&
+        loadSymbol(library, freeList, "enchant_dict_free_string_list") &&
+        (broker = init())) {
+      return true;
+    }
+    resetLibrary();
+    return false;
+  }
+
   bool load()
   {
 #ifdef __APPLE__
@@ -226,28 +282,14 @@ struct SpellChecker::Enchant
 #endif
     const char* configuredPath = std::getenv("FARCOLORER_ENCHANT_LIBRARY");
     if (configuredPath && *configuredPath) {
-      if (*configuredPath == '/') {
-        library = dlopen(configuredPath, RTLD_NOW | RTLD_LOCAL);
+      return *configuredPath == '/' && openLibrary(configuredPath);
+    }
+    for (const char* name : names) {
+      if (openLibrary(name)) {
+        return true;
       }
     }
-    else {
-      for (const char* name : names) {
-        library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
-        if (library) {
-          break;
-        }
-      }
-    }
-    return library &&
-        loadSymbol(library, init, "enchant_broker_init") &&
-        loadSymbol(library, freeBroker, "enchant_broker_free") &&
-        loadSymbol(library, requestDict, "enchant_broker_request_dict") &&
-        loadSymbol(library, listDicts, "enchant_broker_list_dicts") &&
-        loadSymbol(library, freeDict, "enchant_broker_free_dict") &&
-        loadSymbol(library, checkWord, "enchant_dict_check") &&
-        loadSymbol(library, suggest, "enchant_dict_suggest") &&
-        loadSymbol(library, freeList, "enchant_dict_free_string_list") &&
-        (broker = init());
+    return false;
   }
 };
 

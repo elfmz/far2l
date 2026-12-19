@@ -23,6 +23,8 @@ markdown.hrc by Roman Kuzmin (nightroman), 2026-01-30
   or heredoc inside the fence is still open. The same close ends a
   generic or indented fallback fence if a Templater block is still open.
 * Opened spans are always colored.
+* A table header may omit the leading pipe. Name | Value followed by a
+  delimiter row gets the same header style as | Name | Value |.
 * Blockquotes are partially parsed.
 * List levels 4: only items are parsed.
 * List levels 5+: all is colored as code.
@@ -161,6 +163,11 @@ Contributors:
 <entity name="Ref" value=" {,3}\[[^\]]+\]:"/>
 <entity name="Rule" value=" {,3}(?:(?:\*\s*){3,}$|(?:-\s*){3,}$|(?:_\s*){3,}$)"/>
 <entity name="DelimRow" value=" {,3}(?:\|?\s*:?-+:?\s*){2,}\|?\s*$"/>
+<!-- Header row that omits the leading pipe. A pipe inside a code span,
+     an escape, or a parenthesized destination does not count.
+     The table opens on this line so TableHead can classify it; the next
+     line must be the delimiter. -->
+<entity name="NoPipeHead" value=" {,3}(\|)?!(?:\\.|`[^`]*`|\([^)]*\)|[^|`\\(])*\|"/>
 <!-- Delimiter indented under a list item. A pipe is required, so a hyphen rule is not a table. -->
 <entity name="ListDelim" value="[ \t]*(?:\|?\s*:?-+:?\s*)*\|(?:\s*:?-+:?\s*\|?)*\s*$"/>
 <entity name="URI" value="(?:http|https|ftp|file):\/\/[^&gt;]*"/>
@@ -548,6 +555,23 @@ Contributors:
   start="/%TableBody;/" end="/$/"/>
 </scheme>
 
+<!-- Delimiter and body after a header that already opened the table.
+     TableHead is not used here: ~ would be the delimiter, not the header. -->
+<scheme name="TableRest">
+  <regexp match="/^[ \t]*(?:\|?\s*:?-+:?\s*){2,}\|?\s*$/" region="TableRule"/>
+  <block scheme="TableRow"
+  start="/%TableBody;/" end="/$/"/>
+</scheme>
+
+<!-- Header without a leading pipe, then the delimiter and the body.
+     The first line is TableHead, same as | Name | Value |. -->
+<scheme name="NoPipeTable">
+  <block scheme="TableRow" region="TableHead"
+  start="/~/" end="/$/"/>
+  <block scheme="TableRest"
+  start="/^(%DelimRow;)?=/" end="/%TableStop;/"/>
+</scheme>
+
 <!-- A quote line that is a delimiter starts the table. Later quote lines
      with a pipe stay in it. The quote line above the delimiter is already colored. -->
 <scheme name="QuoteTable">
@@ -752,11 +776,17 @@ Contributors:
 
   <!-- A leading pipe, or a delimiter row, opens Table.
        Later lines stay in the table while they contain a pipe and do not start a new block.
-       A paragraph ends before a delimiter row, so "see foo | bar" is not a table. -->
+       A paragraph ends before a delimiter row. -->
   <block scheme="Table"
   start="/^ {,3}\|?=/" end="/%TableStop;/"/>
   <block scheme="Table"
   start="/^(%DelimRow;)?=/" end="/%TableStop;/"/>
+  <!-- A header that omits the leading pipe opens the table on that header
+       line, so TableHead can classify it. The next line must be the delimiter;
+       otherwise the block ends. ~?! keeps the header line itself from being
+       rejected as a non-delimiter. -->
+  <block scheme="NoPipeTable"
+  start="/^(%NoPipeHead;)?=/" end="/(?:%TableStop;)|~?!(?:^%DelimRow;)?!/"/>
 
   <regexp match="/^%DelimRow;/" region="Rule"/>
 

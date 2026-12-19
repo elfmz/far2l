@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <system_error>
 #include <utility>
 #include "colorer/Exception.h"
 #include "colorer/base/BaseNames.h"
@@ -59,6 +60,12 @@ XmlLoadContext* loadContext(xmlParserCtxtPtr ctxt)
 
 UnicodeString decodeFilesystemXmlUrl(const UnicodeString& url)
 {
+  // xmlCtxtReadFile passes the filesystem path through to this callback.
+  // Percent sequences in that path are literal name characters, not URI escapes.
+  if (colorer::Environment::isRegularFile(url)) {
+    return url;
+  }
+
   const auto utf8 = colorer::Environment::to_utf8_path(url);
   char* const unescaped = xmlURIUnescapeString(utf8.c_str(), -1, nullptr);
   UnicodeString decoded;
@@ -96,6 +103,19 @@ bool isRemoteHttpUrl(const UnicodeString& url)
   return url.startsWith(u"http://") || url.startsWith(u"https://");
 }
 
+UnicodeString absoluteFilesystemXmlPath(const UnicodeString& path)
+{
+  if (path.startsWith(jar)) {
+    return path;
+  }
+  std::error_code ec;
+  const auto abs = fs::absolute(colorer::Environment::to_filepath(&path), ec);
+  if (ec) {
+    return path;
+  }
+  return colorer::Environment::from_filepath(abs.lexically_normal());
+}
+
 char xml_err_buf[4096];
 int xml_err_slen = 0;
 
@@ -112,12 +132,13 @@ LibXmlReader::LibXmlReader(const UnicodeString& source_file)
   }
 
   XmlLoadContext load;
-  load.current_file = source_file;
+  // Keep a relative document path from making libxml2 entity URLs look unresolved.
+  load.current_file = absoluteFilesystemXmlPath(source_file);
   ctxt->_private = &load;
   const XmlLoadCurrent current(&load);
 
   xmlDocPtr xmldoc =
-      xmlCtxtReadFile(ctxt, colorer::Environment::to_utf8_path(source_file).c_str(), nullptr, XML_PARSE_NOENT | XML_PARSE_NONET);
+      xmlCtxtReadFile(ctxt, colorer::Environment::to_utf8_path(load.current_file).c_str(), nullptr, XML_PARSE_NOENT | XML_PARSE_NONET);
   parsed = xmldoc != nullptr;
   if (xmldoc != nullptr) {
     xmlNode* current_node = xmlDocGetRootElement(xmldoc);

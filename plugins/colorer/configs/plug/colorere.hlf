@@ -309,7 +309,9 @@ in far2l's environment.
 ~macros~@:KeyMacro@, assigning it to any shortcuts of your choice - for example,
 the #AltS# key and Mouse right click #MsRClick#:
 
-    In #far2l# add to the #~~/.config/far2l/settings/key_macros.ini# the following lines:
+    Add the following lines to #settings/key_macros.ini# in the active far2l
+profile. With the default profile and configuration location, the file is
+#~~/.config/far2l/settings/key_macros.ini#.
  #[KeyMacros/Editor/AltS]#
  #Description=Spellcheck Current Word Corrections#
  #DisableOutput=1#

@@ -3,12 +3,15 @@
 
 #include <colorer/handlers/LineRegionsSupport.h>
 #include <colorer/handlers/StyledHRDMapper.h>
+#include <optional>
 #include <unordered_map>
 #include "ChooseTypeMenu.h"
 #include "FarEditor.h"
 #include "pcolorer.h"
 
 class FarViewer;
+class KeyFileReadHelper;
+struct KeyFileValues;
 
 // registry keys
 extern const char cRegEnabled[];
@@ -200,18 +203,21 @@ class FarEditorSet
   void chooseType();
   const wchar_t* spellingMenuStatus(const FarEditor& editor, bool excluded) const;
   bool togglePlainTextSpelling(FarEditor& editor, const std::wstring& path);
-  bool toggleSpellingSetting(FarEditor& editor, bool& option, const char* key);
+  bool toggleSpellingSetting(FarEditor& editor, bool option, const char* key);
+  bool saveSpellOption(const FarEditor& editor, const std::string& section, const char* key,
+                       const std::optional<std::string>& value) const;
   void chooseSpellLanguage(FarEditor& editor, const std::wstring* path);
   void configureSpellExclusions(FarEditor& editor);
-  bool syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
+  bool readSpellingSettings();
+  void applySpellingSettings(const KeyFileValues& settings);
+  void syncSpellFileOptions(FarEditor& editor, const std::wstring& path);
   bool isSpellingExcluded(const std::wstring& path);
   bool shouldUnderlineSpelling(FarEditor& editor);
-  void setSpellExcludeMask(std::wstring mask);
   /** FAR localized messages */
   static const wchar_t* GetMsg(int msg);
   /** Applies the current settings for editors*/
   void ApplySettingsToEditors();
-  bool SaveSettings(bool createOnly = false) const;
+  bool SaveSettings() const;
 
   /** Kills all currently opened editors*/
   void dropAllEditors(bool clean);
@@ -270,7 +276,9 @@ class FarEditorSet
 
   int viewFirst = 0;  // 0 - init;  1 - first run view; 2 - first run editor
   std::string settingsIni;
-  std::string spellHistoryIni;
+  std::string spellingIni;
+  std::unique_ptr<KeyFileReadHelper> spellingSettings;
+  size_t spellingSettingsVersion = 0;
   std::wstring lastSpellExcludePath;
   bool lastSpellExcluded = false;
 };

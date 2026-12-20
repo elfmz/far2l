@@ -100,3 +100,5 @@
 "Filename masks to skip (leave empty to clear):"
 "Spell checking - Spelling exclusions"
 "Could not save settings. Repair the broken symbolic link and try again."
+"Spell checking is paused because its settings could not be read."
+"Syntax parsing is still in progress. Try again in a moment."

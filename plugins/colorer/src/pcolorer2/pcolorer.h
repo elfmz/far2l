@@ -106,7 +106,9 @@ enum {
   mSpellExcludeMask,
   mSpellExcludeMaskPrompt,
   mSpellExcludeMaskTitle,
-  mSettingsDanglingLink
+  mSettingsDanglingLink,
+  mSpellSettingsReadFailed,
+  mSpellParsing
 };
 
 uUnicodeString GetConfigPath(const UnicodeString& sub);

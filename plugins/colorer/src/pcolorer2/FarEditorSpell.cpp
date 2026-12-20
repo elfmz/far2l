@@ -92,12 +92,13 @@ std::wstring cursorContext(std::wstring_view line, size_t cursor)
 
 }
 
-void FarEditor::setSpellFileOptions(std::optional<std::wstring> path, std::string language, bool plainText)
+void FarEditor::setSpellFileOptions(const std::wstring& path, size_t version, std::string language, bool plainText)
 {
   if (spellFilePath != path) {
     previousSpellCursor = {};
   }
-  spellFilePath = std::move(path);
+  spellFilePath = path;
+  spellFileOptionsVersion = version;
   setSpellLanguageOverride(std::move(language));
   setSpellAsPlainText(plainText);
 }
@@ -300,11 +301,11 @@ void FarEditor::correctSpelling()
   const LineRegion* regions = nullptr;
   if (!spellAsPlainText) {
     baseEditor->lineCountEvent(editor.TotalLines);
-    const int endLine = std::min(editor.TotalLines, editor.TopScreenLine + editor.WindowSizeY);
-    if (syntaxPreviewNeeded(editor.TopScreenLine, endLine)) {
-      prepareSyntaxPreview(editor.TopScreenLine, endLine, false);
+    if (isBeyondBackparse(editor.CurLine)) {
+      showSpellMessage(mSpellParsing);
+      return;
     }
-    regions = getDisplayLineRegions(editor.CurLine);
+    regions = baseEditor->getLineRegions(editor.CurLine);
   }
   auto words = eligibleSpellWords(line, regions, /*fullLine=*/spellAsPlainText);
   const auto* word = wordAtCaret(words, editor.CurPos);

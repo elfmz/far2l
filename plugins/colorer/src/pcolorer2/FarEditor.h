@@ -137,8 +137,11 @@ class FarEditor : public LineSource
   void setSpellLanguageOverride(std::string language) { spellLanguageOverride = std::move(language); }
   bool getSpellAsPlainText() const { return spellAsPlainText; }
   void setSpellAsPlainText(bool enabled) { spellAsPlainText = enabled; }
-  bool hasSpellFileOptions(const std::wstring& path) const { return spellFilePath == path; }
-  void setSpellFileOptions(std::optional<std::wstring> path, std::string language = {}, bool plainText = false);
+  bool hasSpellFileOptions(const std::wstring& path, size_t version) const
+  {
+    return spellFilePath == path && (path.empty() || spellFileOptionsVersion == version);
+  }
+  void setSpellFileOptions(const std::wstring& path, size_t version, std::string language = {}, bool plainText = false);
   void correctSpelling();
 
   /** Invalidates current syntax highlighting
@@ -162,7 +165,8 @@ class FarEditor : public LineSource
   SpellChecker& spellChecker;
   const bool& checkStringLiterals;
   const std::string& defaultSpellLanguage;
-  std::optional<std::wstring> spellFilePath;
+  std::wstring spellFilePath;
+  size_t spellFileOptionsVersion = 0;
   std::string spellLanguageOverride;
   bool spellAsPlainText = false;
   const Region* stringRegion = nullptr;
@@ -233,7 +237,7 @@ class FarEditor : public LineSource
   bool progressParse(int msBudget);
   bool readEditorLine(EditorGetString& line) const;
   void prepareSyntaxPreview(int top, int end, bool changed);
-  [[nodiscard]] bool syntaxPreviewNeeded(int top, int end) const;
+  [[nodiscard]] bool isBeyondBackparse(int line) const;
   LineRegion* getDisplayLineRegions(int lno);
   void reloadTypeSettings();
   EditorInfo getEditorInfo() const;

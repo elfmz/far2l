@@ -605,9 +605,9 @@ void FarEditor::prepareSyntaxPreview(int top, int end, bool changed)
   preview->editor.visibleTextEvent(top - preview->first, end - top);
 }
 
-bool FarEditor::syntaxPreviewNeeded(int top, int end) const
+bool FarEditor::isBeyondBackparse(int line) const
 {
-  return backparse > 0 && top < end && top - baseEditor->getInvalidLine() > backparse;
+  return backparse > 0 && line - baseEditor->getInvalidLine() > backparse;
 }
 
 LineRegion* FarEditor::getDisplayLineRegions(int lno)
@@ -660,7 +660,6 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     throw Exception("HRD Background region 'def:Text' not found");
   }
 
-  const bool showSpelling = underlineSpelling && spellingStatus() == SpellChecker::Status::Ready;
   const auto paintSpelling = [&](int lno, int start, int end, const color& col, const std::vector<SpellWord>& typos) {
     auto typo = std::lower_bound(typos.begin(), typos.end(), start,
                                 [](const SpellWord& word, int pos) { return word.end <= pos; });
@@ -692,23 +691,24 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     return col;
   };
   const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + ei.WindowSizeY);
-  const bool spellNeedsRegions = showSpelling && !spellAsPlainText;
-  if ((drawSyntax || spellNeedsRegions) && syntaxPreviewNeeded(ei.TopScreenLine, endLine)) {
+  if (drawSyntax && ei.TopScreenLine < endLine && isBeyondBackparse(ei.TopScreenLine)) {
     prepareSyntaxPreview(ei.TopScreenLine, endLine, param == EEREDRAW_CHANGE);
   }
   else {
     preview.reset();
   }
 
-  // Pair matching requires the full-document parse, so a syntax preview disables it.
-  // A preview created only for spelling must leave pair highlighting unchanged.
-  const bool highlightPairs = drawPairs && !(drawSyntax && preview);
+  // A syntax preview can miss a multiline opener. Pair matching and syntax-aware
+  // spelling wait until the main parser can supply the regions.
+  const bool highlightPairs = drawPairs && !preview;
+  const bool checkVisibleSpelling = underlineSpelling && (spellAsPlainText || !preview) &&
+      spellingStatus() == SpellChecker::Status::Ready;
   SpellCursor spellCursor;
   std::vector<std::vector<SpellWord>> visibleTypos;
   for (int lno = ei.TopScreenLine; lno < endLine; lno++) {
     LineRegion* l1 = nullptr;
 
-    if (drawSyntax || highlightPairs || (showSpelling && !spellAsPlainText)) {
+    if (drawSyntax || highlightPairs || (checkVisibleSpelling && !spellAsPlainText)) {
       l1 = getDisplayLineRegions(lno);
     }
 
@@ -718,7 +718,7 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     info->EditorControl(ECTL_GETSTRING, &egs);
     int llen = egs.StringLength;
     std::vector<SpellWord> typos;
-    if (showSpelling) {
+    if (checkVisibleSpelling) {
       const bool atCursor = lno == ei.CurLine;
       if (atCursor) {
         spellCursor.line = lno;

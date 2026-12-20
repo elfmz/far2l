@@ -103,6 +103,7 @@ UnicodeString decodeXmlUriReference(const UnicodeString& url)
   return stripFileUriPrefix(unescapeXmlUri(url));
 }
 
+#if LIBXML_VERSION < 21300
 int32_t lastPathSeparator(const UnicodeString& path)
 {
   const auto slash = path.lastIndexOf('/');
@@ -130,6 +131,7 @@ UnicodeString parentDirectoryPrefix(const UnicodeString& prefix)
   }
   return directoryPrefix(UnicodeString(prefix, 0, prefix.length() - 1));
 }
+#endif
 
 // xmlCtxtReadFile and env: expansion supply filesystem paths. Percent sequences
 // in those names stay as literal filename characters.
@@ -144,12 +146,18 @@ UnicodeString filesystemXmlPath(const UnicodeString& url)
 // SYSTEM identifiers are URI references. xmlBuildURI joins them to the document
 // path, so an absolute callback URL can mix a literal filesystem directory with
 // a percent-encoded entity suffix. Decode only the URI part.
+// libxml2 2.13+ unescapes that SYSTEM reference while resolving a filesystem
+// base, so the callback path is already a filesystem name.
 UnicodeString decodeEntityXmlUrl(const UnicodeString& url, const UnicodeString& document_path)
 {
   if (isFileUriReference(url)) {
     return decodeXmlUriReference(url);
   }
 
+#if LIBXML_VERSION >= 21300
+  (void) document_path;
+  return url;
+#else
   const auto as_path = colorer::Environment::to_filepath(&url);
   if (!as_path.is_absolute()) {
     return unescapeXmlUri(url);
@@ -166,6 +174,7 @@ UnicodeString decodeEntityXmlUrl(const UnicodeString& url, const UnicodeString& 
   UnicodeString decoded(url, 0, prefix.length());
   decoded.append(unescapeXmlUri(UnicodeString(url, prefix.length())));
   return decoded;
+#endif
 }
 
 bool isRemoteHttpUrl(const UnicodeString& url)

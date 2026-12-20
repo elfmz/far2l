@@ -257,12 +257,19 @@ void HrcLibrary::Impl::parseHRC(const XmlInputSource& is)
     updateStarted = true;
   }
 
-  parseHrcBlock(*nodes.begin());
+  try {
+    parseHrcBlock(*nodes.begin());
 
-  structureChanged = true;
-  if (globalUpdateStarted) {
-    updateLinks();
-    updateStarted = false;
+    structureChanged = true;
+    if (globalUpdateStarted) {
+      updateLinks();
+      updateStarted = false;
+    }
+  } catch (...) {
+    if (globalUpdateStarted) {
+      updateStarted = false;
+    }
+    throw;
   }
 
   COLORER_LOG_DEBUG("end parse '%'", is.getPath());

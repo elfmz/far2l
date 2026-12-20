@@ -18,9 +18,11 @@
  *
  * Several instances may exist in one process. Each owns an HrcLibrary.
  * loadCatalog / loadHrcPath / loadHrcSettings / loadFileType are exclusive
- * per library. loadHrcPath / loadHrcSettings overlay prototypes only, while
- * no type body is loaded. If a type body is already loaded, loadHrcPath
- * logs the rejection and returns; loadHrcSettings throws HrcLibraryException.
+ * per library. loadHrcPath / loadHrcSettings overlay prototypes only before
+ * type content is loaded. Type content counts as loaded after a type body
+ * loads, and also after a failed loadFileType even when the type source
+ * could not be read. In that state, loadHrcPath logs the rejection and
+ * returns; loadHrcSettings throws HrcLibraryException.
  * After a type is loaded, createTextParser() instances may parse that
  * library concurrently. Destroy the factory only after those parsers stop.
  */
@@ -42,13 +44,17 @@ class ParserFactory
   /**
    * Load prototypes from the specified source.
    * @param location Path to hrc file or folder with hrc files
-   * If any type body is already loaded, logs the rejection and returns.
+   * If type content is already loaded, including after a failed loadFileType,
+   * logs the rejection and returns.
    */
   void loadHrcPath(const UnicodeString* location);
 
   /**
    * Merge params and choosers from hrcsettings.xml into existing prototypes.
-   * @throw HrcLibraryException If any type body is already loaded.
+   * If location is null or empty and user_defined is false, returns as a no-op
+   * and does not throw HrcLibraryException.
+   * @throw HrcLibraryException If a settings file is loaded and type content
+   *        is already loaded, including after a failed loadFileType.
    */
   void loadHrcSettings(const UnicodeString* location, bool user_defined);
 

@@ -432,10 +432,10 @@ Contributors:
 
 <scheme name="StrongSpan">
   <block scheme="StarStrongInner" region="StrongText"
-  start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%LEnd;/"/>
+  start="/(?{start}(?{StrongMark}\*{2}))(?:\*?[^\s*])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%LEnd;/"/>
 
   <block scheme="UlStrongInner" region="StrongText"
-  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%LEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))(?:_?[^\s_])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%LEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -454,10 +454,10 @@ Contributors:
 
 <scheme name="PStrongSpan">
   <block scheme="PStarStrongInner" region="StrongText"
-  start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%PEnd;/"/>
+  start="/(?{start}(?{StrongMark}\*{2}))(?:\*?[^\s*])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%PEnd;/"/>
 
   <block scheme="PUlStrongInner" region="StrongText"
-  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%PEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))(?:_?[^\s_])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%PEnd;/"/>
 
   <inherit scheme="Base"/>
 </scheme>
@@ -525,10 +525,10 @@ Contributors:
 
 <scheme name="CellStrongSpan">
   <block scheme="CStarStrongInner" region="StrongText"
-  start="/(?{start}(?{StrongMark}\*{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%CellEnd;/"/>
+  start="/(?{start}(?{StrongMark}\*{2}))(?:\*?[^\s*])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}\*\*))|%CellEnd;/"/>
 
   <block scheme="CUlStrongInner" region="StrongText"
-  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))[^\s]?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%CellEnd;/"/>
+  start="/(?:^|\W?#1)(?{start}(?{StrongMark}_{2}))(?:_?[^\s_])?=/" end="/[^\s]?#1(?{end}(?{StrongMark}__))(?:$|\W?=)|%CellEnd;/"/>
 
   <inherit scheme="CellBase"/>
 </scheme>

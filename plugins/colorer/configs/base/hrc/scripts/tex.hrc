@@ -116,8 +116,11 @@
 
 <!-- Brace arguments of these commands are filenames, keys, or URLs, not prose.
      Nested {..} groups stay inside the argument; the outer command block ends at the matching }.
+     \\ is one control symbol; \{ and \} stay in the argument and do not open or close a brace group.
      Brackets inside the argument are literal, so plot[final.pdf does not open a TeX [..] block. -->
       <scheme name="nonProseArg">
+         <regexp match="/(\\\\)/" region="Symb"/>
+         <regexp match="/(\\(?:\{|\}))/" region="Symb"/>
          <block start="/(\{)/" end="/(\})/" scheme="nonProseArg" region="NonProseArg" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
          <inherit scheme="quoters"/>
          <inherit scheme="nonProseSymbols"/>

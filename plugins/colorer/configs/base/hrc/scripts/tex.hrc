@@ -48,6 +48,19 @@
          </keywords>
       </scheme>
 
+<!-- Braces are block delimiters in non-prose arguments, so they are not symbols here. -->
+      <scheme name="nonProseSymbols">
+         <keywords region="Symb">
+            <symb name="\"/>
+            <symb name="#"/>
+            <symb name="$"/>
+            <symb name="&amp;"/>
+            <symb name="_"/>
+            <symb name="^"/>
+            <symb name="~"/>
+         </keywords>
+      </scheme>
+
       <scheme name="eqn">
 <!-- cail: nothing difficult :)) -->
          <block start="/(\\(begin)\s*\{((math))\})/" end="/(\\(end)\s*\{((math))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
@@ -102,11 +115,21 @@
       </scheme>
 
 <!-- Brace arguments of these commands are filenames, keys, or URLs, not prose.
-     Optional [...] stays in this scheme so \includegraphics[width=5cm]{file} still parses. -->
+     Nested {..} groups stay inside the argument; the outer command block ends at the matching }. -->
       <scheme name="nonProseArg">
          <block start="/(\[)/" end="/(\])/" scheme="TeX" region="Bracket" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
+         <block start="/(\{)/" end="/(\})/" scheme="nonProseArg" region="NonProseArg" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
          <inherit scheme="quoters"/>
-         <inherit scheme="Symbols"/>
+         <inherit scheme="nonProseSymbols"/>
+      </scheme>
+
+<!-- Optional [...] stays here so \includegraphics[width=5cm]{file} still parses.
+     The argument { is PairStart; \M leaves the closing } for the command block. -->
+      <scheme name="nonProseCmdArgs">
+         <block start="/(\[)/" end="/(\])/" scheme="TeX" region="Bracket" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
+         <block start="/(\{)/" end="/\M(\})/" scheme="nonProseArg" region="NonProseArg" region00="PairStart" region01="Symb" region11="Symb"/>
+         <inherit scheme="quoters"/>
+         <inherit scheme="nonProseSymbols"/>
       </scheme>
 
       <scheme name="TeX">
@@ -140,8 +163,8 @@
                 region02="LargeBracket" region12="LargeBracket"
                 region03="Word" region13="Word"/>
          <block start="/(\\)((?:%nonProseCmd;)\b)(\*?)\s*((?:\[[^\]]*\]\s*)*\{)?=/" end="/(\})/"
-                scheme="nonProseArg" region="NonProseArg" close-nested="yes"
-                region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region11="Symb"/>
+                scheme="nonProseCmdArgs" region="NonProseArg"
+                region10="PairEnd" region01="Symb" region02="Word" region11="Symb"/>
          <inherit scheme="quoters"/>
          <block start="/(\$\$)/" end="/(\$\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
          <block start="/(\$)/" end="/(\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>

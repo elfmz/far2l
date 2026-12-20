@@ -65,16 +65,21 @@ bool isSchemeChar(wchar_t ch)
          ch == L'+' || ch == L'-' || ch == L'.';
 }
 
-bool isUrl(std::wstring_view text, size_t start, size_t end)
+bool isUrl(std::wstring_view text, size_t start, size_t end, size_t& schemeEnd, bool& schemeUrl)
 {
   if (text.substr(start, 4) == L"www.") {
     return true;
   }
-  size_t schemeEnd = end;
-  while (schemeEnd < text.size() && isSchemeChar(text[schemeEnd])) {
-    ++schemeEnd;
+  // Words advance left to right. A later word that still ends inside this run
+  // shares the same scheme end, so the run is scanned only once.
+  if (end >= schemeEnd) {
+    schemeEnd = end;
+    while (schemeEnd < text.size() && isSchemeChar(text[schemeEnd])) {
+      ++schemeEnd;
+    }
+    schemeUrl = text.substr(schemeEnd, 3) == L"://";
   }
-  return text.substr(schemeEnd, 3) == L"://";
+  return schemeUrl;
 }
 
 std::string localeTag(const char* locale)
@@ -127,6 +132,8 @@ void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, siz
                       std::optional<wchar_t> leftContext, std::optional<wchar_t> rightContext)
 {
   limit = std::min(limit, text.size());
+  size_t schemeEnd = 0;
+  bool schemeUrl = false;
   for (size_t pos = 0; pos < limit;) {
     if (!isLetter(text[pos])) {
       ++pos;
@@ -144,7 +151,7 @@ void appendSpellWords(std::vector<SpellWord>& words, std::wstring_view text, siz
       ++pos;
     }
 
-    if (isUrl(text, start, pos)) {
+    if (isUrl(text, start, pos, schemeEnd, schemeUrl)) {
       while (pos < limit && !std::iswspace(text[pos]) &&
              text[pos] != L'>' && text[pos] != L')' && text[pos] != L'`' && text[pos] != L'"') {
         ++pos;

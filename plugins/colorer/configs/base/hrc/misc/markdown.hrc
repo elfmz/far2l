@@ -25,6 +25,12 @@ markdown.hrc by Roman Kuzmin (nightroman), 2026-01-30
 * Opened spans are always colored.
 * A table header may omit the leading pipe. The header line stays a
   paragraph until the delimiter row confirms the table.
+* A delimiter cell is one hyphen run, with an optional leading or
+  trailing colon. Cells are separated by a pipe or by spaces.
+* A nested `[` in a table cell ends at `]`, at the next `|`, or at the
+  end of the row, so link text does not color the following rows.
+* A nested quote (`> >`) ends a quote table, even when the line contains
+  a pipe.
 * Blockquotes are partially parsed.
 * List levels 4: only items are parsed.
 * List levels 5+: all is colored as code.
@@ -162,9 +168,13 @@ Contributors:
 <entity name="QuoteMark" value="(?{QuoteMark}&gt;(?: *&gt;)*)"/>
 <entity name="Ref" value=" {,3}\[[^\]]+\]:"/>
 <entity name="Rule" value=" {,3}(?:(?:\*\s*){3,}$|(?:-\s*){3,}$|(?:_\s*){3,}$)"/>
-<entity name="DelimRow" value=" {,3}(?:\|?\s*:?-+:?\s*){2,}\|?\s*$"/>
+<!-- One hyphen run is one cell, so a long hyphen line ending in x is not split into delimiter cells. -->
+<entity name="DelimCell" value=":?-+:?"/>
+<!-- Cells may be separated by a pipe or by spaces. A single cell still needs a pipe. -->
+<entity name="DelimBody" value="(?:\|?\s*%DelimCell;(?:(?:\s*\|\s*|\s+)%DelimCell;)+\s*\|?|\|\s*%DelimCell;\s*\|?|%DelimCell;\s*\|)"/>
+<entity name="DelimRow" value=" {,3}%DelimBody;\s*$"/>
 <!-- Delimiter indented under a list item. A pipe is required, so a hyphen rule is not a table. -->
-<entity name="ListDelim" value="[ \t]*(?:\|?\s*:?-+:?\s*)*\|(?:\s*:?-+:?\s*\|?)*\s*$"/>
+<entity name="ListDelim" value="[ \t]*(?:\|?\s*%DelimCell;(?:\s*\|\s*%DelimCell;)+\s*\|?|\|\s*%DelimCell;\s*\|?|%DelimCell;\s*\|)\s*$"/>
 <entity name="URI" value="(?:http|https|ftp|file):\/\/[^&gt;]*"/>
 <entity name="Html" value="(?:ADDRESS|ARTICLE|ASIDE|BASE|BASEFONT|BLOCKQUOTE|BODY|CAPTION|CENTER|COL|COLGROUP|DD|DETAILS|DIALOG|DIR|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|FRAME|FRAMESET|H1|H2|H3|H4|H5|H6|HEAD|HEADER|HR|HTML|IFRAME|LEGEND|LI|LINK|MAIN|MENU|MENUITEM|NAV|NOFRAMES|OL|OPTGROUP|OPTION|P|PARAM|SECTION|SOURCE|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TITLE|TR|TRACK|UL)"/>
 <!-- After the tag name: CommonMark attributes, optional space, optional /, then >. Same line only. -->
@@ -177,8 +187,9 @@ Contributors:
 <!-- A body row has a pipe and does not start a new block. Zero-width: cell text stays in the row. -->
 <entity name="TableBody" value="^(%LEnd;)?!(?: {,3}[^|]*\|)?="/>
 <entity name="TableStop" value="%LEnd;|^(?: {,3}[^|]*\|)?!"/>
-<entity name="QuoteTableBody" value="^(?:[ \t]*%Quote;.*\|)?="/>
-<entity name="QuoteTableStop" value="^(?:[ \t]*%Quote;.*\|)?!"/>
+<!-- A nested quote (> >) is a new block, even when the line contains a pipe. -->
+<entity name="QuoteTableBody" value="^(?:[ \t]*%Quote;([ \t]*%Quote;)?!.*\|)?="/>
+<entity name="QuoteTableStop" value="^(?:[ \t]*%Quote;([ \t]*%Quote;)?!.*\|)?!"/>
 <!-- First unescaped | or end of row. Escape consumes \| so it stays in the cell. -->
 <entity name="CellEnd" value="\|?=|$"/>
 
@@ -200,6 +211,14 @@ Contributors:
 
   <block scheme="Escape" region="LinkText"
   start="/\[/" end="/\]/"/>
+</scheme>
+
+<!-- Nested [ in a cell ends at ] or at the cell boundary. Escape still takes \|. -->
+<scheme name="CellLink">
+  <inherit scheme="Escape"/>
+
+  <block scheme="Escape" region="LinkText"
+  start="/\[/" end="/\]|%CellEnd;/"/>
 </scheme>
 
 <scheme name="LinkSpan">
@@ -477,6 +496,7 @@ Contributors:
   end of the row, so a stray * or _ cannot color the following rows.
   An escaped \| is taken by Escape and does not end a span.
   A raw | inside a code span stays in the span; the span still ends at the row.
+  A nested [ inside link text is closed at that same boundary.
 -->
 <scheme name="CellCodeSpan">
   <block scheme="Template" region="Code"
@@ -485,7 +505,7 @@ Contributors:
 
 <scheme name="CellLinkSpan">
   <!-- A raw | splits the cell, including inside a destination. \| stays in the link. -->
-  <block scheme="Link" region="LinkText" priority="low"
+  <block scheme="CellLink" region="LinkText" priority="low"
   start="/(?{start}(?{LinkMark}!?\[))/" end="/(?{end}(?{LinkMark}\](?:\((?:\\.|[^)\|])*\)| ?\[(?:\\.|[^\]\|])*\])?))|%CellEnd;/"/>
 </scheme>
 
@@ -542,7 +562,7 @@ Contributors:
 
 <!-- a run of | rows; the first one is the header -->
 <scheme name="Table">
-  <regexp match="/^[ \t]*(?:\|?\s*:?-+:?\s*){2,}\|?\s*$/" region="TableRule"/>
+  <regexp match="/^[ \t]*%DelimBody;\s*$/" region="TableRule"/>
   <block scheme="TableRow" region="TableHead"
   start="/~/" end="/$/"/>
   <!-- A body row may omit the leading pipe: "a | b". Zero-width, so the cell text stays in TableRow. -->
@@ -553,7 +573,7 @@ Contributors:
 <!-- A quote line that is a delimiter starts the table. Later quote lines
      with a pipe stay in it. The quote line above the delimiter is already colored. -->
 <scheme name="QuoteTable">
-  <regexp match="/^[ \t]*(?{QuoteMark}&gt;)(?{TableRule}[ \t]*(?:\|?\s*:?-+:?\s*){2,}\|?\s*)$/"/>
+  <regexp match="/^[ \t]*(?{QuoteMark}&gt;)(?{TableRule}[ \t]*%DelimBody;\s*)$/"/>
   <!-- Zero-width, and only a quote line that has a pipe. A line without a
        pipe must not match here: a child match past the block end extends the block. -->
   <block scheme="QuoteTableRow"

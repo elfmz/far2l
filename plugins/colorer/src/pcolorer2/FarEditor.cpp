@@ -605,6 +605,11 @@ void FarEditor::prepareSyntaxPreview(int top, int end, bool changed)
   preview->editor.visibleTextEvent(top - preview->first, end - top);
 }
 
+bool FarEditor::syntaxPreviewNeeded(int top, int end) const
+{
+  return backparse > 0 && top < end && top - baseEditor->getInvalidLine() > backparse;
+}
+
 LineRegion* FarEditor::getDisplayLineRegions(int lno)
 {
   if (preview && lno >= preview->first && static_cast<size_t>(lno - preview->first) < preview->lines.size()) {
@@ -687,16 +692,17 @@ int FarEditor::editorEvent(int event, void* param, bool underlineSpelling)
     return col;
   };
   const int endLine = std::min(ei.TotalLines, ei.TopScreenLine + ei.WindowSizeY);
-  if (drawSyntax && ei.TopScreenLine < endLine && backparse > 0 &&
-      ei.TopScreenLine - baseEditor->getInvalidLine() > backparse) {
+  const bool spellNeedsRegions = showSpelling && !spellAsPlainText;
+  if ((drawSyntax || spellNeedsRegions) && syntaxPreviewNeeded(ei.TopScreenLine, endLine)) {
     prepareSyntaxPreview(ei.TopScreenLine, endLine, param == EEREDRAW_CHANGE);
   }
   else {
     preview.reset();
   }
 
-  // Pair matching requires the full-document parse.
-  const bool highlightPairs = drawPairs && !preview;
+  // Pair matching requires the full-document parse, so a syntax preview disables it.
+  // A preview created only for spelling must leave pair highlighting unchanged.
+  const bool highlightPairs = drawPairs && !(drawSyntax && preview);
   SpellCursor spellCursor;
   std::vector<std::vector<SpellWord>> visibleTypos;
   for (int lno = ei.TopScreenLine; lno < endLine; lno++) {

@@ -300,6 +300,10 @@ void FarEditor::correctSpelling()
   const LineRegion* regions = nullptr;
   if (!spellAsPlainText) {
     baseEditor->lineCountEvent(editor.TotalLines);
+    const int endLine = std::min(editor.TotalLines, editor.TopScreenLine + editor.WindowSizeY);
+    if (syntaxPreviewNeeded(editor.TopScreenLine, endLine)) {
+      prepareSyntaxPreview(editor.TopScreenLine, endLine, false);
+    }
     regions = getDisplayLineRegions(editor.CurLine);
   }
   auto words = eligibleSpellWords(line, regions, /*fullLine=*/spellAsPlainText);

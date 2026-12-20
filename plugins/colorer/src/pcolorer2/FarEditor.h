@@ -233,6 +233,7 @@ class FarEditor : public LineSource
   bool progressParse(int msBudget);
   bool readEditorLine(EditorGetString& line) const;
   void prepareSyntaxPreview(int top, int end, bool changed);
+  [[nodiscard]] bool syntaxPreviewNeeded(int top, int end) const;
   LineRegion* getDisplayLineRegions(int lno);
   void reloadTypeSettings();
   EditorInfo getEditorInfo() const;

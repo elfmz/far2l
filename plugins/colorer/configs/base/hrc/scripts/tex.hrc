@@ -29,6 +29,7 @@
       <region name="EnvironmentName" parent="Bracket" spellcheck="no"/>
       <region name="NonProseArg" parent="Bracket" spellcheck="no"/>
       <region name="Verbatim" spellcheck="no"/>
+      <region name="ListingTODO" parent="def:TODO" spellcheck="no"/>
       <region name="LargeBracket" parent="Label"/>
 
       <entity name="nonProseCmd" value="lstinputlisting|verbatiminput|bibliographystyle|addbibresource|includegraphics|RequirePackage|ProvidesPackage|ProvidesClass|ProvidesFile|documentclass|documentstyle|graphicspath|autoref|pageref|nameref|Nameref|labelcref|include|input|eqref|cref|Cref|vref|Vref|ref|label|Label|citep|citet|citeauthor|citeyear|citealp|citealt|Citep|Citet|Cite|cite|nocite|bibliography|usepackage|LoadClass|nolinkurl|href|url|path"/>
@@ -135,6 +136,25 @@
          <inherit scheme="nonProseSymbols"/>
       </scheme>
 
+<!-- lstlisting is source code, not a comment. Keep the same TODO/URL marks as
+     def:Comment, but ListingTODO stays out of spelling so identifiers such as
+     TODO are not treated as prose. -->
+      <scheme name="lstlisting">
+         <inherit scheme="def:NetEMail"/>
+         <inherit scheme="def:NetURL"/>
+         <regexp region="def:Directive"><![CDATA[
+           /\$(Archive|Author|Date|Header|Id|Locker|Log|RCSfile|Revision|Source|State)(: .*?)?\$/]]>
+         </regexp>
+         <regexp region="def:Directive"><![CDATA[
+           /\$(HeadURL|LastChangedBy|LastChangedDate|LastChangedRevision|Rev|URL)(: .*?)?\$/
+         ]]></regexp>
+         <regexp match="/^&lt;{7,}.*$/" region="ListingTODO"/>
+         <regexp match="/^={7,}$/" region="ListingTODO"/>
+         <regexp match="/^&gt;{7,}.*$/" region="ListingTODO"/>
+         <regexp region="ListingTODO">/[\!\?]{2,}/</regexp>
+         <regexp region="ListingTODO" priority="low">/\b((FIXME|TODO|BUG|FIX)\b.*$)/xi</regexp>
+      </scheme>
+
       <scheme name="TeX">
          <inherit scheme="eqn"/>
 
@@ -154,7 +174,7 @@
                 region03="Word" region13="Word"/>
 
          <block start="/((\\(begin)\s*\{(lstlisting)\}))/" end="/(\\(end)\s*\{(lstlisting)\})/x"
-                scheme="def:Comment" region="BooleanConstant"
+                scheme="lstlisting" region="BooleanConstant"
                 region01="PairStart" region10="PairEnd"
                 region02="Word" region03="Word" region04="Label"
                 region05="Text"

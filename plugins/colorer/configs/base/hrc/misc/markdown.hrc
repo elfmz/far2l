@@ -31,6 +31,10 @@ markdown.hrc by Roman Kuzmin (nightroman), 2026-01-30
   end of the row, so link text does not color the following rows.
 * A nested quote (`> >`) ends a quote table, even when the line contains
   a pipe.
+* An unfinished `<%` inside a table code span ends at the closing
+  backtick or at the end of the row.
+* An unfinished JS string, comment, or regex inside a cell `<%` ends at
+  the next `|` or at the end of the row. An escaped `\|` stays in the cell.
 * Blockquotes are partially parsed.
 * List levels 4: only items are parsed.
 * List levels 5+: all is colored as code.
@@ -243,9 +247,120 @@ Contributors:
   />
 </scheme>
 
+<!-- JS strings, comments, and regex in a cell stop at | or the end of the row.
+     Escape still takes \|. Nested { } and ${} keep the same cell bounds. -->
+<scheme name="CellJsString">
+  <inherit scheme="Escape"/>
+  <inherit scheme="jScript:String"/>
+</scheme>
+
+<scheme name="CellAposString">
+  <block start="/(')/" end="/(')|%CellEnd;/"
+    scheme="CellJsString" region="def:String"
+    region00="def:StringEdge" region01="def:PairStart"
+    region10="def:StringEdge" region11="def:PairEnd"/>
+</scheme>
+
+<scheme name="CellQuotString">
+  <block start='/(")/' end='/(")|%CellEnd;/'
+    scheme="CellJsString" region="def:String"
+    region00="def:StringEdge" region01="def:PairStart"
+    region10="def:StringEdge" region11="def:PairEnd"/>
+</scheme>
+
+<scheme name="CellTemplateStringContent">
+  <inherit scheme="CellJsString"/>
+  <block start='/(\$\{)/' end='/(\})|%CellEnd;/'
+    scheme="CellJScript" region="def:Var"
+    region00="def:StringEdge" region01="def:PairStart"
+    region10="def:StringEdge" region11="def:PairEnd"/>
+</scheme>
+
+<scheme name="CellTemplateString">
+  <block start='/(?:\b(\w+)\s*)?(`)/' end='/(`)|%CellEnd;/'
+    scheme="CellTemplateStringContent" region="def:String"
+    region00="def:StringEdge" region01="def:Keyword" region02="def:PairStart"
+    region10="def:StringEdge" region11="def:PairEnd"/>
+</scheme>
+
+<scheme name="CellJString">
+  <inherit scheme="CellAposString"/>
+  <inherit scheme="CellQuotString"/>
+  <inherit scheme="CellTemplateString"/>
+</scheme>
+
+<scheme name="CellJsComments">
+  <inherit scheme="Escape"/>
+  <block start="/\/\*!/" end="/(\*\/|\|?=|$)/" scheme="java:DocumentationComment"
+    region="def:CommentContent" region00="def:PairStart" region10="def:PairEnd"/>
+  <regexp match="/\/\*\*\//" region="def:Comment"/>
+  <block start="/\/\//" end="/\M(&lt;\/scr|\|?=|$)/i" scheme="def:Comment" region="def:LineComment"/>
+  <block start="/\/\*\*/" end="/(\*\/|\|?=|$)/" scheme="java:DocumentationComment"
+    region="def:CommentDoc" region00="def:PairStart" region10="def:PairEnd"/>
+  <block start="/\/\*/" end="/(\*\/|\|?=|$)/" scheme="def:Comment"
+    region="def:Comment" region00="def:PairStart" region10="def:PairEnd"/>
+  <regexp match="/^\s* &lt;!--/x" region0="def:Comment"/>
+  <regexp match="/^\s* --&gt;/x" region0="def:Comment"/>
+  <keywords region="def:Error">
+    <symb name="*/"/>
+  </keywords>
+</scheme>
+
+<scheme name="CellPairedBrackets">
+  <block start="/(\{)/" end="/(\})|%CellEnd;/" scheme="CellJScript"
+    region00="def:SymbolStrong" region01="def:PairStart"
+    region10="def:SymbolStrong" region11="def:PairEnd"/>
+  <block start="/(\()/" end="/(\))|%CellEnd;/" scheme="CellJScript"
+    region00="def:Symbol" region01="def:PairStart"
+    region10="def:Symbol" region11="def:PairEnd"/>
+  <block start="/(\[)/" end="/(\])|%CellEnd;/" scheme="CellJScript"
+    region00="def:Symbol" region01="def:PairStart"
+    region10="def:Symbol" region11="def:PairEnd"/>
+</scheme>
+
+<scheme name="CellJScript">
+  <inherit scheme="CellJsComments"/>
+  <regexp match="/^\M\s* function \s+ ([\w_]+) /x" region1="def:Function"/>
+  <regexp match="/\b ([\w_]+) \M\s* [=:] \s* function\b /x" region1="def:Function"/>
+  <inherit scheme="CellPairedBrackets"/>
+  <regexp match="/^\s*(\w+\:)$/" region1="def:Label"/>
+  <inherit scheme="def:Number"/>
+  <inherit scheme="CellJString"/>
+  <block scheme="jScript:RE" region="jScript:RegExp">
+    <start region1="def:Symbol" region2="def:StringEdge" region3="def:PairStart">
+     <![CDATA[
+      /
+      ( [\=\!]\~ | && | \|\| |
+      [^<\]\}\)\+\-\w\s\/\;] |
+      \bif | ~ | ^ | return )
+      \s* ((\/[\/*]?!)) /x
+     ]]>
+    </start>
+    <end region0="def:StringEdge" region1="def:PairEnd" region2="regexp:SpecArea">
+     <![CDATA[
+      /(\y2([gimsuvyd]*))|%CellEnd;/x
+     ]]>
+    </end>
+  </block>
+  <regexp match="/\$[\d_*&amp;+`']/" region="def:Var"/>
+  <regexp match="/(\.)(#[A-Za-z_$][\w$]*)/" region1="def:Symbol" region2="def:Var"/>
+  <inherit scheme="jScript:jsKeywords"/>
+  <regexp match="/!\w?=/" region="def:Symbol"/>
+  <inherit scheme="jScript:jsOperators"/>
+  <inherit scheme="jScript:jsConstants"/>
+  <inherit scheme="jScript:jsObjects"/>
+  <inherit scheme="jScript:jsMethods"/>
+  <keywords region="def:Error">
+    <symb name="["/><symb name="]"/>
+    <symb name="{"/><symb name="}"/>
+    <symb name="("/><symb name=")"/>
+  </keywords>
+</scheme>
+
 <scheme name="CellTemplate2">
   <inherit scheme="Escape"/>
-  <inherit scheme="Template2"/>
+  <inherit scheme="CellJScript"/>
+  <regexp match="/(?{TemplateIdentifier}\w+)/"/>
 </scheme>
 
 <scheme name="CellTemplate">
@@ -254,6 +369,7 @@ Contributors:
     end="/(?{end}(?{TemplateEnd}[_\-]?%&gt;))|\|?=|$/"
   />
 </scheme>
+
 
 <!-- xml:Attribute waits for a quote, so a valueless name never ends. These stay on one line. -->
 <scheme name="HtmlAttrs">
@@ -497,9 +613,11 @@ Contributors:
   An escaped \| is taken by Escape and does not end a span.
   A raw | inside a code span stays in the span; the span still ends at the row.
   A nested [ inside link text is closed at that same boundary.
+  close-nested ends an unfinished <% inside the code span at the closing
+  backtick or at the end of the row. A raw | stays in the span.
 -->
 <scheme name="CellCodeSpan">
-  <block scheme="Template" region="Code"
+  <block scheme="Template" region="Code" close-nested="yes"
   start="/(?{start}`+)/" end="/(?{end}\y{start})|$/"/>
 </scheme>
 

@@ -194,6 +194,10 @@
         <firstline weight='2'>/^\#!\S*.+python/</firstline>
         <firstline>/^("""|import)/</firstline>
     </prototype>
+    <prototype name="requirements" group="main" description="Python requirements">
+        <location link="scripts/requirements.hrc" />
+        <filename weight="3">/^requirements[^/]*\.txt$/i</filename>
+    </prototype>
     <prototype name="cython" group="main" description="Cython">
         <location link="base/cython.hrc" />
         <filename>/\.(pyx|pxd|pxi)$/i</filename>
@@ -738,6 +742,10 @@
         <location link="scripts/avisynth.hrc" />
         <filename>/\.avsi?$/i</filename>
     </prototype>
+    <prototype name="asterisk" group="scripts" description="Asterisk dialplan">
+        <location link="scripts/asterisk.hrc" />
+        <filename weight="4">/^extensions[^\/]*\.conf$/i</filename>
+    </prototype>
     <prototype name="config" group="scripts" description="Config, INI and CTL">
         <location link="scripts/config.hrc" />
         <filename>/\.(ctl|tpl|ini|cfg|inf|srg|conf|types|tab|dof|dsk|lng|editorconfig)$/i</filename>
@@ -1197,6 +1205,10 @@
         <filename weight='3'>/\.jsonc?$/i</filename>
         <filename>/^jsconfig\.json$/i</filename>
         <filename>/^tsconfig(\.[^/]+)?\.json$/i</filename>
+    </prototype>
+    <prototype name="jsonl" group="scripts" description="JSON Lines / NDJSON">
+        <location link="rare/jsonl.hrc" />
+        <filename>/\.(jsonl|ndjson|jsonlines|ldjson)$/i</filename>
     </prototype>
     <prototype name="ipynb" group="scripts" description="Jupyter Notebook">
         <location link="rare/ipynb.hrc" />

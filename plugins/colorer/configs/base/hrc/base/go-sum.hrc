@@ -18,10 +18,10 @@
 
     <import type="def"/>
 
-    <region name="ModulePath" parent="def:String"/>
+    <region name="ModulePath" parent="def:String" spellcheck="no"/>
     <region name="Version" parent="def:Number"/>
     <region name="HashType" parent="def:Keyword"/>
-    <region name="Hash" parent="def:CommentContent"/>
+    <region name="Hash" parent="def:CommentContent" spellcheck="no"/>
     <region name="Symbol" parent="def:Symbol"/>
     <region name="Error" parent="def:Error"/>
 

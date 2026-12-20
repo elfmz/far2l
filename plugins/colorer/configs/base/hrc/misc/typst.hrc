@@ -5,7 +5,7 @@
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd">
 
-  <type name="typst">
+  <type name="typst" spellcheck-text="yes">
     <annotation>
       <documentation>
         Typst markup.
@@ -18,8 +18,14 @@
 
     <import type="def"/>
 
-    <region name="Heading" parent="def:KeywordStrong"/>
+    <region name="Heading" parent="def:KeywordStrong" spellcheck="yes"/>
     <region name="Hash" parent="def:FunctionKeyword"/>
+    <region name="BindingName" spellcheck="no"/>
+
+    <scheme name="math">
+      <block start="/(\$)/" end="/(\$)/" scheme="def:empty" region="def:Insertion"
+             region00="def:SymbolStrong" region10="def:SymbolStrong"/>
+    </scheme>
 
     <scheme name="typst">
       <block start="/\/\//" end="/$/" scheme="def:Comment" region="def:LineComment"/>
@@ -27,9 +33,9 @@
              region00="def:PairStart" region10="def:PairEnd"/>
       <block start="/(&quot;)/" end="/(&quot;)/" scheme="def:empty" region="def:String"
              region00="def:StringEdge" region10="def:StringEdge"/>
-      <block start="/(\$)/" end="/(\$)/" scheme="def:empty" region="def:Insertion"
-             region00="def:SymbolStrong" region10="def:SymbolStrong"/>
-      <regexp match="/^=+\s+.*/" region="Heading"/>
+      <inherit scheme="math"/>
+      <block start="/^=+\s+/" end="/$/" scheme="math" region="Heading" close-nested="yes"/>
+      <regexp match="/(#let)\s+([_{L}{Nl}][-\w{M}{Nl}{Pc}]*)/" region1="Hash" region2="BindingName"/>
       <regexp match="/#(let|set|show|import|include|if|for|while|else)\b/" region="Hash"/>
       <regexp match="/#[A-Za-z_]\w*/" region="Hash"/>
       <inherit scheme="def:Number"/>

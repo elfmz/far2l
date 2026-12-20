@@ -20,6 +20,7 @@
     <import type="def"/>
 
     <region name="Key" parent="def:Keyword" description="JSON object key"/>
+    <region name="RegExp" parent="def:String" spellcheck="no" description="Regular expression literal"/>
 
     <scheme name="jsonCommentInternal">
     </scheme>
@@ -130,7 +131,7 @@
         <keywords region="def:SymbolStrong">
             <symb name=":"/>
         </keywords>
-        <block scheme="RE" region="String">
+        <block scheme="RE" region="RegExp">
             <start region1="Symbol" region2="StringEdge" region3="PairStart">
             <![CDATA[
                 /

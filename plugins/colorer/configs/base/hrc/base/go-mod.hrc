@@ -20,7 +20,7 @@
 
     <region name="Keyword" parent="def:Keyword"/>
     <region name="Directive" parent="def:Directive"/>
-    <region name="ModulePath" parent="def:String"/>
+    <region name="ModulePath" parent="def:String" spellcheck="no"/>
     <region name="Version" parent="def:Number"/>
     <region name="Comment" parent="def:Comment"/>
     <region name="LineComment" parent="def:LineComment"/>

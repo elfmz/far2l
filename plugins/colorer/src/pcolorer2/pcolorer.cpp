@@ -94,10 +94,15 @@ SHAREDSYMBOL void WINAPI ExitFARW()
 */
 SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
 {
-  const bool inEditor = OpenFrom == OPEN_EDITOR || OpenFrom == (OPEN_FROMMACRO | MACROAREA_EDITOR);
-  const bool inViewer = OpenFrom == OPEN_VIEWER || OpenFrom == (OPEN_FROMMACRO | MACROAREA_VIEWER);
+  const bool fromEditorF11 = OpenFrom == OPEN_EDITOR;
+  const bool fromViewerF11 = OpenFrom == OPEN_VIEWER;
+  const bool inEditor = fromEditorF11 || OpenFrom == (OPEN_FROMMACRO | MACROAREA_EDITOR);
+  const bool inViewer = fromViewerF11 || OpenFrom == (OPEN_FROMMACRO | MACROAREA_VIEWER);
+  // Item is an F11 menu index only for a plain editor/viewer origin.
+  // callplugin() passes its numeric argument as Item, which is not a menu selection.
+  const bool spellingFromF11 = (fromEditorF11 || fromViewerF11) && Item == SpellingMenu;
   if (inEditor || inViewer) {
-    if (Item == SpellingMenu && inViewer) {
+    if (spellingFromF11 && inViewer) {
       const wchar_t* items[] = {GetMsg(mSpellTitle), GetMsg(mSpellEditorOnly)};
       Info.Message(Info.ModuleNumber, FMSG_MB_OK, L"spellcheck", items, 2, 0);
     }
@@ -105,7 +110,7 @@ SHAREDSYMBOL HANDLE WINAPI OpenPluginW(int OpenFrom, INT_PTR Item)
       if (!editorSet) {
         editorSet = new FarEditorSet();
       }
-      if (Item == SpellingMenu) {
+      if (spellingFromF11) {
         editorSet->openSpellingMenu();
       }
       else {

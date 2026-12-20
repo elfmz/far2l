@@ -1,10 +1,34 @@
 #include "FarEditor.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace
 {
 const UnicodeString plainTextType("text");
+
+// The editor truncates parser input to maxLineLength, so cached regions stop there.
+// Manual correction of a long text line reparses that line in full.
+struct FullLineParse : LineSource
+{
+  FullLineParse(ParserFactory* factory, FileType* type, std::wstring_view text)
+      : line(text.data(), static_cast<int>(text.size())), editor(factory, this)
+  {
+    editor.setFileType(type);
+    // Default coloring stops after one maxBlockSize window; cover the whole line.
+    editor.setMaxBlockSize(std::max(1, static_cast<int>(text.size())));
+    editor.lineCountEvent(1);
+    editor.visibleTextEvent(0, 1);
+  }
+
+  UnicodeString* getLine(size_t lno) override
+  {
+    return lno == 0 ? &line : nullptr;
+  }
+
+  UnicodeString line;
+  BaseEditor editor;
+};
 
 // Adjacent camelCase parts share a boundary: prefer the part holding the character under
 // the caret, then the word that ends at the caret.
@@ -114,16 +138,16 @@ FarEditor::SpellSpan FarEditor::classifySpellSpan(const LineRegion& span) const
 }
 
 std::vector<SpellWord> FarEditor::eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
-                                                     bool fullPlainLine)
+                                                     bool fullLine)
 {
   if (line.empty() || (!spellAsPlainText && regions == nullptr)) {
     return {};
   }
   const int lineLength = static_cast<int>(line.size());
-  const int length = maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
+  const int length = !fullLine && maxLineLength > 0 ? std::min(maxLineLength, lineLength) : lineLength;
   std::vector<SpellWord> words;
   if (spellAsPlainText) {
-    appendSpellWords(words, line, fullPlainLine ? line.size() : length);
+    appendSpellWords(words, line, length);
     return words;
   }
 
@@ -278,13 +302,15 @@ void FarEditor::correctSpelling()
     baseEditor->lineCountEvent(editor.TotalLines);
     regions = getDisplayLineRegions(editor.CurLine);
   }
-  auto words = eligibleSpellWords(line, regions, /*fullPlainLine=*/true);
+  auto words = eligibleSpellWords(line, regions, /*fullLine=*/spellAsPlainText);
   const auto* word = wordAtCaret(words, editor.CurPos);
+  std::unique_ptr<FullLineParse> fullLineParse;
   if (word == nullptr && maxLineLength > 0 && source.StringLength > maxLineLength) {
-    const auto* type = getFileType();
+    auto* type = getFileType();
     if (type != nullptr && type->getName().equals(&plainTextType)) {
-      words.clear();
-      appendSpellWords(words, line, line.size());
+      fullLineParse = std::make_unique<FullLineParse>(parserFactory, type, line);
+      regions = fullLineParse->editor.getLineRegions(0);
+      words = eligibleSpellWords(line, regions, /*fullLine=*/true);
       word = wordAtCaret(words, editor.CurPos);
       if (word != nullptr && word->end <= maxLineLength) {
         word = nullptr;

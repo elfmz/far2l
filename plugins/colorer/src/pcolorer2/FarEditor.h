@@ -246,7 +246,7 @@ class FarEditor : public LineSource
   bool schemeSpellcheckText(const Scheme* scheme) const;
   SpellSpan classifySpellSpan(const LineRegion& span) const;
   std::vector<SpellWord> eligibleSpellWords(std::wstring_view line, const LineRegion* regions,
-                                            bool fullPlainLine = false);
+                                            bool fullLine = false);
   std::vector<SpellWord> misspellings(std::wstring_view line, const LineRegion* regions,
                                       SpellCursor* cursor, bool textChanged);
   const wchar_t* GetMsg(int msg) const;

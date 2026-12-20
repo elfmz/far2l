@@ -1225,12 +1225,12 @@ void HrcLibrary::Impl::buildSearchNodes(SchemeImpl* scheme,
 
 void HrcLibrary::Impl::updateLinks()
 {
-  // Region parents and spell-check decisions. Nested loads keep names queued
-  // until this outermost pass, when every type pulled in by the file exists.
-  linkForwardRegionParents();
-
+  // Nested loads queue region parents and set structureChanged. Resolve those
+  // parents and scheme links until a pass loads nothing more. Search nodes are
+  // built only after that, so a type loaded by a parent link still gets them.
   while (structureChanged) {
     structureChanged = false;
+    linkForwardRegionParents();
     for (auto const& [key, scheme] : schemeHash) {
       if (!scheme->fileType->pimpl->loadDone) {
         continue;
@@ -1355,9 +1355,6 @@ void HrcLibrary::Impl::updateLinks()
       }
     }
   }
-
-  // A scheme link may have loaded another type after the first flush.
-  linkForwardRegionParents();
 }
 
 uUnicodeString HrcLibrary::Impl::qualifyOwnName(const UnicodeString& name) const

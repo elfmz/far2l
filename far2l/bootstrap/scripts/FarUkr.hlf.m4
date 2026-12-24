@@ -1482,6 +1482,8 @@ You may return to background'ed command from ~Screens switching menu~@ScrSwitch@
 
   Cleanup terminal history and screen                               #F8#
 
+  Очищення екрана, історія зберігається                 #Ctrl+Shift+Del#
+
   Usual signals                                         #Ctrl+C, Ctrl+Z#
 
   Hard kill everything in shell                             #Ctrl+Alt+C#

@@ -556,6 +556,10 @@ int FilePanels::ProcessKey(FarKey Key)
 			FrameManager->RefreshFrame();
 			break;
 		}
+		case KEY_CTRLSHIFTDEL:
+			if (!LeftPanel->IsVisible() && !RightPanel->IsVisible())
+				CtrlObject->CmdLine->ProcessKey(Key);
+			break;
 		case KEY_CTRLL:
 		case KEY_CTRLQ:
 		case KEY_CTRLT: {

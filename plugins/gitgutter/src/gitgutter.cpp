@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <unistd.h>
@@ -260,14 +261,22 @@ struct PendingPopup
 };
 static PendingPopup g_pending_popup;
 static bool g_popup_active = false;
-static std::atomic<bool> g_watch_active{false};
 static std::atomic<bool> g_pending_tick{false};
-static std::mutex g_tick_mutex;
-static std::condition_variable g_tick_cv;
-static std::thread g_tick_thread;
-static bool g_tick_stopping = false;
-static uint64_t g_tick_generation = 0;
-static int g_tick_delay_ms = 0;
+
+struct TickWorker
+{
+	std::mutex mutex;
+	std::condition_variable cv;
+	std::thread thread;
+	bool stopping = false;
+	bool watch_active = false;
+	uint64_t generation = 0;
+	int delay_ms = 0;
+};
+
+// The host's SIGTERM handler can run static destructors without calling ExitFARW.
+// Keep the worker alive until process exit in that case.
+static TickWorker *g_tick_worker = nullptr;
 static constexpr int GIT_WATCH_INTERVAL_MS = 2000;
 
 enum PopupItemId
@@ -366,70 +375,86 @@ static LONG_PTR WINAPI PopupDlgProc(HANDLE hDlg, int Msg, int Param1, LONG_PTR P
 	return g_info.DefDlgProc(hDlg, Msg, Param1, Param2);
 }
 
-static void TickThreadProc()
+static void TickThreadProc(TickWorker *worker)
 {
-	std::unique_lock<std::mutex> Lock(g_tick_mutex);
-	uint64_t Generation = 0;
-	while (!g_tick_stopping) {
-		if (!g_watch_active.load()) {
-			g_tick_cv.wait(Lock, [&] { return g_tick_stopping || g_watch_active.load() || Generation != g_tick_generation; });
-			if (Generation == g_tick_generation)
+	std::unique_lock<std::mutex> lock(worker->mutex);
+	uint64_t generation = 0;
+	while (!worker->stopping) {
+		if (!worker->watch_active) {
+			worker->cv.wait(lock, [&] {
+				return worker->stopping || worker->watch_active || generation != worker->generation;
+			});
+			if (generation == worker->generation)
 				continue;
-		} else if (!g_tick_cv.wait_for(Lock, std::chrono::milliseconds(GIT_WATCH_INTERVAL_MS),
-				[&] { return g_tick_stopping || Generation != g_tick_generation; })) {
-			Lock.unlock();
+		} else if (!worker->cv.wait_for(lock, std::chrono::milliseconds(GIT_WATCH_INTERVAL_MS),
+				[&] { return worker->stopping || generation != worker->generation; })) {
+			lock.unlock();
 			if (!g_pending_tick.exchange(true))
 				g_info.AdvControlAsync(g_info.ModuleNumber, ACTL_SYNCHRO, nullptr, nullptr);
-			Lock.lock();
+			lock.lock();
 			continue;
 		}
-		if (g_tick_stopping)
+		if (worker->stopping)
 			break;
-		Generation = g_tick_generation;
-		if (g_tick_cv.wait_for(Lock, std::chrono::milliseconds(g_tick_delay_ms),
-				[&] { return g_tick_stopping || Generation != g_tick_generation; }))
+		generation = worker->generation;
+		if (worker->cv.wait_for(lock, std::chrono::milliseconds(worker->delay_ms),
+				[&] { return worker->stopping || generation != worker->generation; }))
 			continue;
 
-		Lock.unlock();
+		lock.unlock();
 		if (!g_pending_tick.exchange(true))
 			g_info.AdvControlAsync(g_info.ModuleNumber, ACTL_SYNCHRO, nullptr, nullptr);
-		Lock.lock();
+		lock.lock();
 	}
 }
 
 static void StartTickThread()
 {
-	std::lock_guard<std::mutex> Lock(g_tick_mutex);
-	g_tick_stopping = false;
-	g_tick_generation = 0;
-	if (!g_tick_thread.joinable())
-		g_tick_thread = std::thread(TickThreadProc);
+	if (g_tick_worker)
+		return;
+	auto worker = std::make_unique<TickWorker>();
+	worker->thread = std::thread(TickThreadProc, worker.get());
+	g_tick_worker = worker.release();
 }
 
 static void StopTickThread()
 {
+	std::unique_ptr<TickWorker> worker(g_tick_worker);
+	g_tick_worker = nullptr;
+	if (!worker)
+		return;
 	{
-		std::lock_guard<std::mutex> Lock(g_tick_mutex);
-		g_tick_stopping = true;
+		std::lock_guard<std::mutex> lock(worker->mutex);
+		worker->stopping = true;
 	}
-	g_tick_cv.notify_all();
-	if (g_tick_thread.joinable())
-		g_tick_thread.join();
+	worker->cv.notify_all();
+	worker->thread.join();
 	g_pending_tick = false;
+}
+
+static void SetTickWatchActive(bool active)
+{
+	auto *worker = g_tick_worker;
+	if (!worker)
+		return;
+	{
+		std::lock_guard<std::mutex> lock(worker->mutex);
+		worker->watch_active = active;
+	}
+	worker->cv.notify_one();
 }
 
 static void MaybeScheduleTick()
 {
-	if (g_settings.interval_ms <= 0)
+	auto *worker = g_tick_worker;
+	if (!worker || g_settings.interval_ms <= 0)
 		return;
 	{
-		std::lock_guard<std::mutex> Lock(g_tick_mutex);
-		if (g_tick_stopping)
-			return;
-		g_tick_delay_ms = g_settings.interval_ms;
-		++g_tick_generation;
+		std::lock_guard<std::mutex> lock(worker->mutex);
+		worker->delay_ms = g_settings.interval_ms;
+		++worker->generation;
 	}
-	g_tick_cv.notify_one();
+	worker->cv.notify_one();
 }
 
 static bool ApplyGutterRequest(EditorState &st)
@@ -1988,15 +2013,13 @@ SHAREDSYMBOL int WINAPI ProcessEditorEventW(int Event, void *Param)
 			}
 			g_editors.erase(ei.EditorID);
 		}
-		g_watch_active = !g_editors.empty();
-		g_tick_cv.notify_one();
+		SetTickWatchActive(!g_editors.empty());
 		return 0;
 	}
 
 	EditorState &st = g_editors[ei.EditorID];
 	st.editor_id = ei.EditorID;
-	g_watch_active = true;
-	g_tick_cv.notify_one();
+	SetTickWatchActive(true);
 
 	const bool content_change_event =
 			Event == EE_READ || Event == EE_SAVE || (Event == EE_REDRAW && Param == EEREDRAW_CHANGE);
@@ -2120,5 +2143,4 @@ SHAREDSYMBOL void WINAPI ExitFARW()
 {
 	StopTickThread();
 	g_editors.clear();
-	g_watch_active = false;
 }

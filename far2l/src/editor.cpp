@@ -827,6 +827,14 @@ void Editor::ShowEditor(int CurLineOnly)
 	if (Locked() || !TopList)
 		return;
 
+	const auto ClearEmptyRows = [this](int Y, int LineNumWidth) {
+		const int TextX1 = EdOpt.ShowLineNumbers ? X1 + LineNumWidth : X1;
+		if (TextX1 > X1)
+			SetScreen(X1, Y, std::min(TextX1 - 1, XX2), Y2, L' ', FarColorToReal(COL_EDITORLINENUMBER));
+		if (TextX1 <= XX2)
+			SetScreen(TextX1, Y, XX2, Y2, L' ', FarColorToReal(COL_EDITORTEXT));
+	};
+
 	const int cur_visual_line = (m_bWordWrap && CurLine) ? GetCurVisualLine() : 0;
 
 	if (m_bWordWrap && CurLine)
@@ -887,9 +895,8 @@ void Editor::ShowEditor(int CurLineOnly)
 		{
 			if (!CurLogicalLine)
 			{
-				// Clear the entire line including line number area when there's no content
-				SetScreen(X1, Y, XX2, Y, L' ', FarColorToReal(COL_EDITORTEXT));
-				continue;
+				ClearEmptyRows(Y, CalculateLineNumberWidth());
+				break;
 			}
 
 			RenderVisualLine(CurLineNumber, CurVisualLine, X1, Y, XX2);
@@ -1034,7 +1041,7 @@ void Editor::ShowEditor(int CurLineOnly)
 
 #endif
 
-		for (CurPtr = TopScreen, Y = Y1; Y <= Y2; Y++)
+		for (CurPtr = TopScreen, Y = Y1; Y <= Y2; Y++) {
 			if (CurPtr) {
 				// Display line number if enabled, otherwise keep gutter area clean
 				if (HasLineNumArea) {
@@ -1063,9 +1070,10 @@ void Editor::ShowEditor(int CurLineOnly)
 				CurPtr = CurPtr->m_next;
 				CurrentLineNum++;
 			} else {
-				// Clear the entire line including line number area when there's no content
-				SetScreen(X1, Y, XX2, Y, L' ', FarColorToReal(COL_EDITORTEXT));		// Пустые строки после конца текста
+				ClearEmptyRows(Y, LineNumWidth);
+				break;
 			}
+		}
 	}
 
 	if (CurLineOnly && HasLineNumArea) {

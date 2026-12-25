@@ -22,6 +22,7 @@ void SetPanelTitle(wchar_t (&dst)[N], const wchar_t* src) {
 #include <atomic>
 #include <cstring>
 #include <cstdarg>
+#include <fstream>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <utils.h>
@@ -30,6 +31,50 @@ void SetPanelTitle(wchar_t (&dst)[N], const wchar_t* src) {
 #include <errno.h>
 #include <utils.h>
 #include <farplug-wide.h>
+
+static std::wstring adbSearchReportEditorPath;
+static bool adbSearchReportEditorLocked;
+
+static bool OpenDiagnosticEditor(const wchar_t *title, const std::string& contents) {
+	std::string temp = InMyTemp("adb-search-XXXXXX");
+	int fd = mkstemp(temp.data());
+	if (fd < 0) return false;
+	close(fd);
+
+	{
+		std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+		file << contents;
+		if (!file) {
+			unlink(temp.c_str());
+			return false;
+		}
+	}
+
+	const std::wstring wpath = StrMB2Wide(temp);
+	adbSearchReportEditorPath = wpath;
+	adbSearchReportEditorLocked = false;
+	const int result = g_Info.Editor(wpath.c_str(), title, -1, -1, -1, -1,
+			EF_DELETEONCLOSE | EF_DISABLEHISTORY, 1, 1, CP_UTF8);
+	adbSearchReportEditorPath.clear();
+	if (result == 0) unlink(temp.c_str());
+	return result != 0;
+}
+
+extern "C" SHAREDSYMBOL int WINAPI ProcessEditorInputW(const INPUT_RECORD *) {
+	if (adbSearchReportEditorPath.empty() || adbSearchReportEditorLocked) return FALSE;
+
+	const int size = g_Info.EditorControl(ECTL_GETFILENAME, nullptr);
+	if (size <= 1) return FALSE;
+	std::vector<wchar_t> filename(static_cast<size_t>(size));
+	if (!g_Info.EditorControl(ECTL_GETFILENAME, filename.data())
+			|| adbSearchReportEditorPath != filename.data()) return FALSE;
+
+	EditorSetParameter parameter{};
+	parameter.Type = ESPT_LOCKMODE;
+	parameter.Param.iParam = 1;
+	if (g_Info.EditorControl(ECTL_SETPARAM, &parameter)) adbSearchReportEditorLocked = true;
+	return FALSE;
+}
 
 // CheckOverwrite return codes. RENAME/NEWER returned as-is — caller must handle.
 enum CollisionAction { CA_PROCEED = 0, CA_SKIP = 1, CA_ABORT = 2, CA_RENAME = 3, CA_NEWER = 4 };
@@ -552,6 +597,14 @@ int ADBPlugin::ProcessKey(int Key, unsigned int ControlState)
 {
 	// Handle ENTER in device selection mode (when not connected)
 	if (!_isConnected && Key == VK_RETURN && ControlState == 0) {
+		const std::string selected = GetCurrentPanelItemDeviceName();
+		if (selected == "<No adb>" || selected == "<Not found>") {
+			if (!OpenDiagnosticEditor(L"ADB details", _diagnosticReport.str())) {
+				static const wchar_t *msg[] = {L"ADB", L"Could not open the ADB details.", L"OK"};
+				g_Info.Message(g_Info.ModuleNumber, FMSG_WARNING, nullptr, msg, ARRAYSIZE(msg), 1);
+			}
+			return TRUE;
+		}
 		return ByKey_TryEnterSelectedDevice() ? TRUE : FALSE;
 	}
 	// F5/F6 full intercept — far2l ShellCopy never fires, single dialog via unified parser.
@@ -1707,6 +1760,9 @@ int ADBPlugin::GetDeviceData(PluginPanelItem **pPanelItem, int *pItemsNumber)
 {
 	DBG("GetDeviceData: Starting device enumeration\n");
 
+	_diagnosticReport.str("");
+	_diagnosticReport.clear();
+	ADBShell::findAdbExecutable(&_diagnosticReport);
 	auto deviceInfos = EnumerateDevices();
 
 	// First entry is ".." → exits plugin back to host panel (no Esc/F10 needed).
@@ -1732,7 +1788,7 @@ int ADBPlugin::GetDeviceData(PluginPanelItem **pPanelItem, int *pItemsNumber)
 		placeholder.FindData.lpwszFileName = ADBDevice::AllocateItemString(adbMissing ? "<No adb>" : "<Not found>");
 		placeholder.FindData.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
 		wchar_t **cd = new wchar_t*[3];
-		cd[0] = ADBDevice::AllocateItemString(adbMissing ? "<check $PATH>" : "<Connect device>");
+		cd[0] = ADBDevice::AllocateItemString("<ENTER for details>");
 		cd[1] = ADBDevice::AllocateItemString("");
 		cd[2] = ADBDevice::AllocateItemString("");
 		placeholder.CustomColumnData = cd;
@@ -1891,7 +1947,29 @@ bool ADBPlugin::ConnectToDevice(const std::string &deviceSerial)
 
 std::vector<ADBPlugin::DeviceInfo> ADBPlugin::EnumerateDevices() {
 	std::vector<DeviceInfo> devices;
+	const std::string adb = ADBShell::findAdbExecutable();
 	std::string output = ADBShell::adbExec("devices -l");
+	_diagnosticReport << "\n\nDevice discovery\n";
+	if (adb.empty())
+		_diagnosticReport << "Command: not run because no ADB executable was found.\n";
+	else
+		_diagnosticReport << "Command: \"" << adb << "\" devices -l\n";
+	_diagnosticReport << "Output:\n";
+	if (output.empty())
+		_diagnosticReport << "(adb returned no output)\n";
+	else
+		_diagnosticReport << output;
+	_diagnosticReport << "\n\nWireless debugging (Android 11 and newer):\n"
+			<< "1. Put the device and this computer on the same Wi-Fi network.\n"
+			<< "2. On the device, enable Developer options > Wireless debugging.\n"
+			<< "3. Choose Pair device with pairing code. Run: adb pair <ip>:<pairing-port>\n"
+			<< "4. Enter the displayed code, then run: adb connect <ip>:<connection-port>\n"
+			<< "   Use the connection address and port shown by Wireless debugging; it may differ\n"
+			<< "   from the pairing port. Refresh this panel after connecting.\n\n"
+			<< "Older Android versions: connect over USB first, enable USB debugging, run\n"
+			<< "adb tcpip 5555, then run adb connect <device-ip>:5555 on the same network.\n\n"
+			<< "USB: enable USB debugging, connect the device, unlock it, and accept the\n"
+			<< "authorization prompt. Refresh this panel after connecting.\n";
 	if (output.empty()) return devices;
 
 	std::istringstream stream(output);

@@ -2,6 +2,7 @@
 
 // Standard library includes
 #include <string>
+#include <sstream>
 #include <memory>
 #include <cstdint>
 #include <atomic>
@@ -46,7 +47,7 @@ public:
     // which is the only case where no status could be collected.
     static constexpr int kPtyExitKilled = -2;
     static int lastPtyExit() { return _last_pty_exit.load(); }
-    static std::string findAdbExecutable();
+    static std::string findAdbExecutable(std::ostringstream *report = nullptr);
 
 private:
     std::string _device_serial;

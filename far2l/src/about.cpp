@@ -207,7 +207,7 @@ void FarAbout(PluginManager &Plugins)
 	}
 
 	static const char * const env_vars[] = {
-		"HOSTNAME", "USER",
+		"HOSTNAME", "USER", "PATH",
 		"FARSETTINGS", "FAR2L_ARGS",
 		"TERM", "COLORTERM",
 		"XDG_SESSION_TYPE",

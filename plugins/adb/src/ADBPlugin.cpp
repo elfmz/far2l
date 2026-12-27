@@ -44,7 +44,7 @@ static bool OpenDiagnosticDialog(const wchar_t *title, const std::string& conten
 		height = std::max(6, std::min(height, screen_height - 2));
 	}
 
-	FarDialogItem items[2]{};
+	FarDialogItem items[3]{};
 	items[0].Type = DI_SINGLEBOX;
 	items[0].X1 = 0;
 	items[0].Y1 = 0;
@@ -62,8 +62,21 @@ static bool OpenDiagnosticDialog(const wchar_t *title, const std::string& conten
 	items[1].PtrData = text.c_str();
 	items[1].MaxLen = text.size();
 
+	static const wchar_t txt_bottom[] = L"ESC or F10 to close";
+	items[2].Type = DI_TEXT;
+	items[2].X1 = 1;
+	items[2].X2 = width - 1;
+	items[2].Y1 = items[2].Y2 = height - 1;
+	items[2].Flags = DIF_CENTERTEXT;
+ 	items[2].PtrData = txt_bottom;
+	int txt_width = (int)wcslen(txt_bottom) + 1;
+	if (txt_width < items[2].X2) {
+		items[2].X1 = (items[2].X2 - 1) /2 - txt_width / 2;
+		items[2].X2 = items[2].X1 + txt_width;
+	}
+
 	HANDLE dialog = g_Info.DialogInit(g_Info.ModuleNumber, -1, -1, width, height,
-		nullptr, items, ARRAYSIZE(items), 0, 0, nullptr, 0);
+		L"Troubleshooting", items, ARRAYSIZE(items), 0, 0, nullptr, 0);
 	if (dialog == INVALID_HANDLE_VALUE) return false;
 	g_Info.DialogRun(dialog);
 	g_Info.DialogFree(dialog);
@@ -1944,7 +1957,7 @@ std::vector<ADBPlugin::DeviceInfo> ADBPlugin::EnumerateDevices() {
 	std::string output;
 	if (!_lastAdbExecutable.empty())
 		output = ADBShell::adbExec("devices -l");
-	_diagnosticReport << "\n\nDevice discovery\n";
+	_diagnosticReport << "\n\n=== Device discovery\n";
 	if (_lastAdbExecutable.empty())
 		_diagnosticReport << "Command: not run because no ADB executable was found.\n";
 	else
@@ -1954,16 +1967,16 @@ std::vector<ADBPlugin::DeviceInfo> ADBPlugin::EnumerateDevices() {
 		_diagnosticReport << "(adb returned no output)\n";
 	else
 		_diagnosticReport << output;
-	_diagnosticReport << "\n\nWireless debugging (Android 11 and newer):\n"
+	_diagnosticReport << "\n\n--- Wireless debugging (Android 11 and newer):\n"
 			<< "1. Put the device and this computer on the same Wi-Fi network.\n"
 			<< "2. On the device, enable Developer options > Wireless debugging.\n"
 			<< "3. Choose Pair device with pairing code. Run: adb pair <ip>:<pairing-port>\n"
 			<< "4. Enter the displayed code, then run: adb connect <ip>:<connection-port>\n"
 			<< "   Use the connection address and port shown by Wireless debugging; it may differ\n"
 			<< "   from the pairing port. Refresh this panel after connecting.\n\n"
-			<< "Older Android versions: connect over USB first, enable USB debugging, run\n"
+			<< "--- Older Android versions: connect over USB first, enable USB debugging, run\n"
 			<< "adb tcpip 5555, then run adb connect <device-ip>:5555 on the same network.\n\n"
-			<< "USB: enable USB debugging, connect the device, unlock it, and accept the\n"
+			<< "--- USB: enable USB debugging, connect the device, unlock it, and accept the\n"
 			<< "authorization prompt. Refresh this panel after connecting.\n";
 	if (output.empty()) return devices;
 

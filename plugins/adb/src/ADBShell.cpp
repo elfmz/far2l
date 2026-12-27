@@ -174,7 +174,7 @@ std::string ADBShell::findAdbExecutable(std::ostringstream *diagnostics) {
     std::string found;
     std::ostringstream report;
     const char* path_env = getenv("PATH");
-    report << "ADB executable search\n\n"
+    report << "=== ADB executable search\n\n"
            << "PATH inherited by far2l: " << (path_env ? path_env : "(not set)") << "\n\n"
            << "This is the environment far2l started with. An interactive bash inside far2l may\n"
            << "change its own PATH in .bashrc; that PATH is not used by this plugin.\n\n"

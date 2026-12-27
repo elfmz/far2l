@@ -3045,6 +3045,12 @@ $ #Viewer: control keys#
                        the search to the clipboard.
     #Ctrl-U#             Remove the highlighting of the search results.
 
+    #[Shift-]Tab, Enter# Select previous/next link
+    or #mouse click#     (for URLs starting with https:, http: or mailto:)
+                       in visible part of document (by #[Shift-]Tab#) and open
+                       selected link in system default browser (by #Enter#)
+                       (see checkbox "Enable URL links" in ~Viewer settings~@ViewerSettings@)
+
     See also the list of ~macro keys~@KeyMacroViewerList@, available in the viewer.
 
     Notes:
@@ -3260,6 +3266,7 @@ behavior can be changed in the ~Editor settings~@EditorSettings@ dialog.
    #RightCtrl-0..9#          ^<wrap>Set a bookmark 0..9 at the current position
    #Ctrl-Shift-0..9#         ^<wrap>Set a bookmark 0..9 at the current position
    #LeftCtrl-0..9#           Go to bookmark 0..9
+   #Ctrl-Enter#              Follow link under cursor (for URLs starting with https:, http: or mailto:) in system default browser
    #Shift-Enter#             ^<wrap>Insert the name of the current file on the active panel at the cursor position.
    #Ctrl-Shift-Enter#        ^<wrap>Insert the name of the current file on the passive panel at the cursor position.
    #Ctrl-F#                  ^<wrap>Insert the full name of the file being edited at the cursor position.

@@ -47,7 +47,7 @@
 <region name='rule-tag-colon' parent='symbs-rare'/>
 <region name='rule-tag-quote' parent='symbs-rare'/>
 
-<region name='rule-string' parent='def:String'/>
+<region name='rule-string' parent='def:String' spellcheck='no'/>
 <region name='var' parent='def:Var'/>
 <region name='var-ref' parent='def:SymbolStrong'/>
 <region name='var-names' parent='def:Keyword'/>

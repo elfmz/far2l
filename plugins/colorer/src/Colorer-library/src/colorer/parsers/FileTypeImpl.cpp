@@ -24,6 +24,11 @@ const UnicodeString& FileType::Impl::getDescription() const
   return description;
 }
 
+bool FileType::Impl::getSpellcheckText() const
+{
+  return spellcheck_text;
+}
+
 void FileType::Impl::setName(const UnicodeString& param_name)
 {
   if (param_name.isEmpty()) {

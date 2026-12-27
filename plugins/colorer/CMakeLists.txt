@@ -18,6 +18,8 @@ set(SOURCES
     src/pcolorer2/tools.h
     src/pcolorer2/ChooseTypeMenu.cpp
     src/pcolorer2/FarEditor.cpp
+    src/pcolorer2/FarEditorSpell.cpp
+    src/pcolorer2/SpellChecker.cpp
     src/pcolorer2/FarEditorSet.cpp
     src/pcolorer2/FarViewer.cpp
     src/pcolorer2/FarHrcSettings.cpp
@@ -45,6 +47,7 @@ target_link_libraries(colorer
     utils
     colorer_lib
     far2l
+    ${CMAKE_DL_LIBS}
     )
 
 target_compile_definitions(colorer PUBLIC

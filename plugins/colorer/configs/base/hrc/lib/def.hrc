@@ -35,16 +35,16 @@
     <region name="NumberSuffix" parent="Number" description="Number Suffix"/>
     <region name="NumberPrefix" parent="Number" description="Number Prefix"/>
 
-    <region name="String" description="Common string"/>
-    <region name="StringContent" parent="String" description="Tokens in String Content"/>
-    <region name="StringEdge" parent="String" description="String edges"/>
+    <region name="String" spellcheck="no" description="Common string"/>
+    <region name="StringContent" parent="String" spellcheck="no" description="Tokens in String Content"/>
+    <region name="StringEdge" parent="String" spellcheck="no" description="String edges"/>
     <region name="Character" parent="String" description="Single character"/>
     <region name="CharacterContent" parent="Character" description="Character Content"/>
 
-    <region name="Comment" parent="Syntax"  description="Comment"/>
-    <region name="CommentContent" parent="Comment" description="Comment Content"/>
+    <region name="Comment" spellcheck="yes" parent="Syntax"  description="Comment"/>
+    <region name="CommentContent" spellcheck="yes" parent="Comment" description="Comment Content"/>
     <region name="LineComment" parent="Comment"  description="Single Line Comment"/>
-    <region name="CommentEdge" parent="Comment" description="Comment edges"/>
+    <region name="CommentEdge" parent="Comment" spellcheck="no" description="Comment edges"/>
     <region name="CommentDoc" parent="Comment" description="In-Source Documentation comments"/>
     <region name="CommentDocContent" parent="CommentDoc" description="In-Source Documentation Elements"/>
     <region name="CommentDocEdge" parent="CommentDoc" description="In-Source Documentation Edges"/>
@@ -97,7 +97,7 @@
     <region name="InsertionEnd" parent="Insertion" description="Source Insertion end"/>
     <region name="InsertionEmbed" parent="Insertion" description="Insertion embedded code"/>
 
-    <region name="URI" description="URI Address"/>
+    <region name="URI" spellcheck="no" description="URI Address"/>
     <region name="URL"  parent="URI" description="URL Address"/>
     <region name="Path" parent="URI" description="File Path"/>
     <region name="EMail" parent="URI" description="EMail Address"/>
@@ -107,8 +107,8 @@
     <region name="Error" description="Syntax error"/>
     <region name="ErrorText" parent="Error" description="Potentially bad text"/>
 
-    <region name="TODO" parent="Error" description="TODO notes"/>
-    <region name="Debug" parent="Error" description="DEBUG notes"/>
+    <region name="TODO" spellcheck="yes" parent="Error" description="TODO notes"/>
+    <region name="Debug" spellcheck="yes" parent="Error" description="DEBUG notes"/>
 
 
     <entity name="neverMatch" value="$neverMore^"/>

@@ -21,6 +21,11 @@ const UnicodeString& FileType::getDescription() const
   return pimpl->getDescription();
 }
 
+bool FileType::getSpellcheckText() const
+{
+  return pimpl->getSpellcheckText();
+}
+
 Scheme* FileType::getBaseScheme()
 {
   return pimpl->getBaseScheme();

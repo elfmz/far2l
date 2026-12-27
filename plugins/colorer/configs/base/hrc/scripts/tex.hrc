@@ -4,7 +4,7 @@
 <hrc version="take5" xmlns="http://colorer.sf.net/2003/hrc"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd">
-   <type name="TeX">
+   <type name="TeX" spellcheck-text="yes">
 
       <annotation><documentation>
         TeX definitions
@@ -14,6 +14,7 @@
         Sergei Remizov <remizov@mail.cplire.ru>
         Mike Golub     <golub@aha.ru>
         Sergiy Zuban <sezal@ukr.net>
+        Aleksey Dobrunov <ctapmex@ctapmex.com>
       ]]></contributors>
       </annotation>
 
@@ -24,8 +25,14 @@
       <region name="Symb" parent="Symbol"/>
       <region name="Word" parent="Keyword"/>
       <region name="Numb" parent="Number"/>
-      <region name="Bracket"/>
+      <region name="Bracket" spellcheck="yes"/>
+      <region name="EnvironmentName" parent="Bracket" spellcheck="no"/>
+      <region name="NonProseArg" parent="Bracket" spellcheck="no"/>
+      <region name="Verbatim" spellcheck="no"/>
+      <region name="ListingTODO" parent="def:TODO" spellcheck="no"/>
       <region name="LargeBracket" parent="Label"/>
+
+      <entity name="nonProseCmd" value="lstinputlisting|verbatiminput|bibliographystyle|addbibresource|includegraphics|RequirePackage|ProvidesPackage|ProvidesClass|ProvidesFile|documentclass|documentstyle|graphicspath|autoref|pageref|nameref|Nameref|labelcref|include|input|eqref|cref|Cref|vref|Vref|ref|label|Label|citep|citet|citeauthor|citeyear|citealp|citealt|Citep|Citet|Cite|cite|nocite|bibliography|usepackage|LoadClass|nolinkurl|href|url|path"/>
 
 
       <scheme name="Symbols">
@@ -42,24 +49,37 @@
          </keywords>
       </scheme>
 
+<!-- Braces are block delimiters in non-prose arguments, so they are not symbols here. -->
+      <scheme name="nonProseSymbols">
+         <keywords region="Symb">
+            <symb name="\"/>
+            <symb name="#"/>
+            <symb name="$"/>
+            <symb name="&amp;"/>
+            <symb name="_"/>
+            <symb name="^"/>
+            <symb name="~"/>
+         </keywords>
+      </scheme>
+
       <scheme name="eqn">
 <!-- cail: nothing difficult :)) -->
-         <block start="/(\\(begin)\s*\{((math))\})/" end="/(\\(end)\s*\{((math))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((displaymath))\})/" end="/(\\(end)\s*\{((displaymath))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((equation))\})/" end="/(\\(end)\s*\{((equation))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((equation\*))\})/" end="/(\\(end)\s*\{((equation\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((gather))\})/" end="/(\\(end)\s*\{((gather))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((gather\*))\})/" end="/(\\(end)\s*\{((gather\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((multline))\})/" end="/(\\(end)\s*\{((multline))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((multline\*))\})/" end="/(\\(end)\s*\{((multline\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((align))\})/" end="/(\\(end)\s*\{((align))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((align\*))\})/" end="/(\\(end)\s*\{((align\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((flalign))\})/" end="/(\\(end)\s*\{((flalign))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((flalign\*))\})/" end="/(\\(end)\s*\{((flalign\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((alignat))\})/" end="/(\\(end)\s*\{((alignat))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((alignat\*))\})/" end="/(\\(end)\s*\{((alignat\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((eqnarray))\})/" end="/(\\(end)\s*\{((eqnarray))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
-         <block start="/(\\(begin)\s*\{((eqnarray\*))\})/" end="/(\\(end)\s*\{((eqnarray\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="Bracket" region11="Symb" region12="Word" region13="Bracket"/>
+         <block start="/(\\(begin)\s*\{((math))\})/" end="/(\\(end)\s*\{((math))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((displaymath))\})/" end="/(\\(end)\s*\{((displaymath))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((equation))\})/" end="/(\\(end)\s*\{((equation))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((equation\*))\})/" end="/(\\(end)\s*\{((equation\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((gather))\})/" end="/(\\(end)\s*\{((gather))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((gather\*))\})/" end="/(\\(end)\s*\{((gather\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((multline))\})/" end="/(\\(end)\s*\{((multline))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((multline\*))\})/" end="/(\\(end)\s*\{((multline\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((align))\})/" end="/(\\(end)\s*\{((align))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((align\*))\})/" end="/(\\(end)\s*\{((align\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((flalign))\})/" end="/(\\(end)\s*\{((flalign))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((flalign\*))\})/" end="/(\\(end)\s*\{((flalign\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((alignat))\})/" end="/(\\(end)\s*\{((alignat))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((alignat\*))\})/" end="/(\\(end)\s*\{((alignat\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((eqnarray))\})/" end="/(\\(end)\s*\{((eqnarray))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
+         <block start="/(\\(begin)\s*\{((eqnarray\*))\})/" end="/(\\(end)\s*\{((eqnarray\*))\})/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region02="Word" region03="EnvironmentName" region11="Symb" region12="Word" region13="EnvironmentName"/>
          <block start="/\\\[/" end="/\\\]/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd"/>
          <block start="/\\\(/" end="/\\\)/x" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd"/>
       </scheme>
@@ -95,6 +115,46 @@
          <inherit scheme="Symbols"/>
       </scheme>
 
+<!-- Brace arguments of these commands are filenames, keys, or URLs, not prose.
+     Nested {..} groups stay inside the argument; the outer command block ends at the matching }.
+     \\ is one control symbol; \{ and \} stay in the argument and do not open or close a brace group.
+     Brackets inside the argument are literal, so plot[final.pdf does not open a TeX [..] block. -->
+      <scheme name="nonProseArg">
+         <regexp match="/(\\\\)/" region="Symb"/>
+         <regexp match="/(\\(?:\{|\}))/" region="Symb"/>
+         <block start="/(\{)/" end="/(\})/" scheme="nonProseArg" region="NonProseArg" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
+         <inherit scheme="quoters"/>
+         <inherit scheme="nonProseSymbols"/>
+      </scheme>
+
+<!-- Optional [...] stays here so \includegraphics[width=5cm]{file} still parses.
+     The argument { is PairStart; \M leaves the closing } for the command block. -->
+      <scheme name="nonProseCmdArgs">
+         <block start="/(\[)/" end="/(\])/" scheme="TeX" region="Bracket" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
+         <block start="/(\{)/" end="/\M(\})/" scheme="nonProseArg" region="NonProseArg" region00="PairStart" region01="Symb" region11="Symb"/>
+         <inherit scheme="quoters"/>
+         <inherit scheme="nonProseSymbols"/>
+      </scheme>
+
+<!-- lstlisting is source code, not a comment. Keep the same TODO/URL marks as
+     def:Comment, but ListingTODO stays out of spelling so identifiers such as
+     TODO are not treated as prose. -->
+      <scheme name="lstlisting">
+         <inherit scheme="def:NetEMail"/>
+         <inherit scheme="def:NetURL"/>
+         <regexp region="def:Directive"><![CDATA[
+           /\$(Archive|Author|Date|Header|Id|Locker|Log|RCSfile|Revision|Source|State)(: .*?)?\$/]]>
+         </regexp>
+         <regexp region="def:Directive"><![CDATA[
+           /\$(HeadURL|LastChangedBy|LastChangedDate|LastChangedRevision|Rev|URL)(: .*?)?\$/
+         ]]></regexp>
+         <regexp match="/^&lt;{7,}.*$/" region="ListingTODO"/>
+         <regexp match="/^={7,}$/" region="ListingTODO"/>
+         <regexp match="/^&gt;{7,}.*$/" region="ListingTODO"/>
+         <regexp region="ListingTODO">/[\!\?]{2,}/</regexp>
+         <regexp region="ListingTODO" priority="low">/\b((FIXME|TODO|BUG|FIX)\b.*$)/xi</regexp>
+      </scheme>
+
       <scheme name="TeX">
          <inherit scheme="eqn"/>
 
@@ -107,14 +167,14 @@
          <block  start="/\\begin\{comment\}/" end="/\\end\{comment\}/" scheme="Comment"
                  region="Comment" region00="PairStart" region10="PairEnd"/>
          
-         <block start="/(\\begin\s*\{)(verbatim)(\})/" end="/(\\end\s*\{)(verbatim)(\})/x" scheme="def:Comment" region="Bracket"
+         <block start="/(\\begin\s*\{)(verbatim)(\})/" end="/(\\end\s*\{)(verbatim)(\})/x" scheme="def:empty" region="Verbatim"
                 region00="PairStart" region10="PairEnd"
                 region01="Word" region11="Word"
                 region02="LargeBracket" region12="LargeBracket"
                 region03="Word" region13="Word"/>
 
          <block start="/((\\(begin)\s*\{(lstlisting)\}))/" end="/(\\(end)\s*\{(lstlisting)\})/x"
-                scheme="def:Comment" region="BooleanConstant"
+                scheme="lstlisting" region="BooleanConstant"
                 region01="PairStart" region10="PairEnd"
                 region02="Word" region03="Word" region04="Label"
                 region05="Text"
@@ -125,6 +185,9 @@
                 region01="Word" region11="Word"
                 region02="LargeBracket" region12="LargeBracket"
                 region03="Word" region13="Word"/>
+         <block start="/(\\)((?:%nonProseCmd;)\b)(\*?)\s*((?:\[[^\]]*\]\s*)*\{)?=/" end="/(\})/"
+                scheme="nonProseCmdArgs" region="NonProseArg"
+                region10="PairEnd" region01="Symb" region02="Word" region11="Symb"/>
          <inherit scheme="quoters"/>
          <block start="/(\$\$)/" end="/(\$\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>
          <block start="/(\$)/" end="/(\$)/" scheme="Formula" region="Formula" region00="PairStart" region10="PairEnd" region01="Symb" region11="Symb"/>

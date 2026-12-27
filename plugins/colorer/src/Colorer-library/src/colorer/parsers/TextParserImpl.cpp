@@ -7,7 +7,36 @@
 // content is keywords / regexp / block / inherit from searchNodes
 // (ASCII first-char slice in searchDispatch when present).
 // str_chars is the line's ASCII occupancy; CRegExp::mayMatch uses it
-// to reject patterns before the NFA. See .agents/skills/colorer-hrc/core-parse.md.
+// to reject patterns before the NFA. A <block close-nested="yes"> on
+// activeBarriers is a hard end: it closes every block still open inside
+// it, including blocks resumed from ParseCache.
+// See .agents/skills/colorer-hrc/core-parse.md and hrc-ref.md.
+
+namespace {
+
+bool regionHasAncestor(const Region* region, const UnicodeString& name)
+{
+  for (const Region* elem = region; elem != nullptr; elem = elem->getParent()) {
+    if (elem->getName().compare(name) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool isPairStartRegion(const Region* region)
+{
+  static const UnicodeString name(u"def:PairStart");
+  return regionHasAncestor(region, name);
+}
+
+bool isPairEndRegion(const Region* region)
+{
+  static const UnicodeString name(u"def:PairEnd");
+  return regionHasAncestor(region, name);
+}
+
+}  // namespace
 
 TextParser::Impl::Impl()
 {
@@ -76,15 +105,23 @@ int TextParser::Impl::parse(int from, int num, TextParseMode mode)
   if (mode == TextParseMode::TPM_CACHE_READ || mode == TextParseMode::TPM_CACHE_UPDATE) {
     parent = cache->searchLine(from, &forward);
     if (!parent) {
+      // searchLine found no covering node. Leave before startJob/startParsing
+      // so a failed lookup cannot skip the matching endJob/endParsing.
+      activeBarriers.clear();
+      forcedCloseTargetIdx = kNoForcedClose;
       return from;
     }
     COLORER_LOG_DEEPTRACE("[TPCache] searchLine() parent:%,%-%", *parent->scheme->getName(),
-                          parent->sline, parent->eline);
+                         parent->sline, parent->eline);
   }
-  COLORER_LOG_DEEPTRACE("[TextParserImpl] parse: cache filled");
 
   lineSource->startJob(from);
   regionHandler->startParsing(from);
+
+  activeBarriers.clear();
+  forcedCloseTargetIdx = kNoForcedClose;
+  loadOpenBarriers(parent);
+  COLORER_LOG_DEEPTRACE("[TextParserImpl] parse: cache filled");
 
   do {
     if (!forward) {
@@ -101,14 +138,19 @@ int TextParser::Impl::parse(int from, int num, TextParseMode mode)
 
     stackLevel = 0;
     COLORER_LOG_DEEPTRACE("[TextParserImpl] parse: goes into colorize()");
-    if (parent != cache) {
-      vtlist.restore(parent->vcache);
-      parent->clender->end->setBackTrace(parent->backLine, &parent->matchstart);
-      colorize(parent->clender->end.get(), parent->clender->lowContentPriority, tracingTry);
-      vtlist.clear();
-    }
-    else {
-      colorize(nullptr, false);
+    // An ancestor close-nested end already matched: close this cached level
+    // without coloring it again.
+    if (forcedCloseTargetIdx == kNoForcedClose) {
+      if (parent != cache) {
+        vtlist.restore(parent->vcache);
+        parent->clender->end->setBackTrace(parent->backLine, &parent->matchstart);
+        colorize(parent->clender->end.get(), parent->clender->lowContentPriority, tracingTry,
+                 parent->clender->closeNested);
+        vtlist.clear();
+      }
+      else {
+        colorize(nullptr, false);
+      }
     }
 
     if (updateCache) {
@@ -117,13 +159,43 @@ int TextParser::Impl::parse(int from, int num, TextParseMode mode)
       }
     }
     if (parent != cache && current_parse_line < end_line4parse) {
-      leaveScheme(current_parse_line, &matchend, parent->clender);
+      const bool closingForced = forcedCloseTargetIdx != kNoForcedClose;
+      const bool isTarget = closingForced && parent->clender->closeNested &&
+                            forcedCloseTargetIdx < activeBarriers.size() &&
+                            activeBarriers[forcedCloseTargetIdx].cacheNode == parent;
+      if (isTarget) {
+        matchend = forcedCloseMatch;
+        forcedCloseTargetIdx = kNoForcedClose;
+        leaveScheme(current_parse_line, &matchend, parent->clender);
+        gx = matchend.e[0];
+        popTryLevel();
+      }
+      else if (closingForced) {
+        const int pos = forcedCloseMatch.s[0];
+        forceLeave(parent->clender, parent->matchstart, pos);
+        gx = pos;
+        popTryLevel();
+      }
+      else {
+        leaveScheme(current_parse_line, &matchend, parent->clender);
+        gx = matchend.e[0];
+      }
     }
-    gx = matchend.e[0];
+    else {
+      gx = matchend.e[0];
+    }
+
+    if (parent != cache && parent->clender->closeNested && !activeBarriers.empty() &&
+        activeBarriers.back().cacheNode == parent)
+    {
+      activeBarriers.pop_back();
+    }
 
     forward = parent;
     parent = parent->parent;
   } while (parent);
+  activeBarriers.clear();
+  forcedCloseTargetIdx = kNoForcedClose;
   regionHandler->endParsing(endLine);
   lineSource->endJob(endLine);
   vtlist.clear();
@@ -134,6 +206,7 @@ void TextParser::Impl::initCache()
 {
   delete cache;
   cache = new ParseCache();
+  // 0x7FFFFFF (2^27-1) made searchLine treat every later line as past the root.
   cache->eline = std::numeric_limits<int>::max();
 }
 
@@ -195,6 +268,74 @@ void TextParser::Impl::leaveScheme(int /*lno*/, const SMatches* match,
 
   if (!schemeNode->innerRegion) {
     leaveScheme(current_parse_line, match->s[0], match->e[0], schemeNode->region);
+  }
+}
+
+void TextParser::Impl::forceLeave(const SchemeNodeBlock* node, const SMatches& startMatch, int pos)
+{
+  if (node->innerRegion) {
+    leaveScheme(current_parse_line, pos, pos, node->region);
+  }
+
+  // A PairStart and its PairEnd are usually the same group number. Some blocks
+  // put them on different groups (a template backtick is group 2, its end is group 1).
+  struct PairSlot
+  {
+    bool opened = false;
+    const Region* end = nullptr;
+  };
+  PairSlot slots[REGIONS_NUM + NAMED_REGIONS_NUM];
+  int count = 0;
+  for (int i = 0; i < REGIONS_NUM; i++) {
+    slots[count].opened = i < startMatch.cMatch && startMatch.s[i] >= 0 && isPairStartRegion(node->regions[i]);
+    slots[count].end = isPairEndRegion(node->regione[i]) ? node->regione[i] : nullptr;
+    count++;
+  }
+  for (int i = 0; i < NAMED_REGIONS_NUM; i++) {
+    slots[count].opened =
+        i < startMatch.cnMatch && startMatch.ns[i] >= 0 && isPairStartRegion(node->regionsn[i]);
+    slots[count].end = isPairEndRegion(node->regionen[i]) ? node->regionen[i] : nullptr;
+    count++;
+  }
+
+  const Region* lastEnd = nullptr;
+  auto emitEnd = [&](const Region* end) {
+    addRegion(current_parse_line, pos, pos, end);
+    lastEnd = end;
+  };
+  for (int i = 0; i < count; i++) {
+    if (slots[i].opened && slots[i].end != nullptr) {
+      emitEnd(slots[i].end);
+      slots[i].opened = false;
+      slots[i].end = nullptr;
+    }
+  }
+  int endCursor = 0;
+  for (int i = 0; i < count; i++) {
+    if (!slots[i].opened) {
+      continue;
+    }
+    while (endCursor < count && slots[endCursor].end == nullptr) {
+      endCursor++;
+    }
+    if (endCursor >= count) {
+      break;
+    }
+    emitEnd(slots[endCursor].end);
+    slots[endCursor].end = nullptr;
+    slots[i].opened = false;
+    endCursor++;
+  }
+  if (lastEnd != nullptr) {
+    for (int i = 0; i < count; i++) {
+      if (slots[i].opened) {
+        emitEnd(lastEnd);
+      }
+    }
+  }
+
+  if (!node->innerRegion) {
+    leaveScheme(current_parse_line, pos, pos, node->region);
   }
 }
 
@@ -454,17 +595,44 @@ int TextParser::Impl::searchBL(SchemeNodeBlock* node, int no, int lowLen, int hi
   if (tracingTry) {
     tryStack.push_back({ssubst, node, match, matchSpan(str, match)});
   }
-  colorize(scheme_end, node->lowContentPriority);
+  size_t myBarrierIdx = kNoForcedClose;
+  if (node->closeNested) {
+    activeBarriers.push_back(ActiveBarrier{node, backLine, &match, current_parse_line, schemeStart, nullptr});
+    myBarrierIdx = activeBarriers.size() - 1;
+  }
+  colorize(scheme_end, node->lowContentPriority, false, node->closeNested);
+
+  const bool targetHit = myBarrierIdx != kNoForcedClose && forcedCloseTargetIdx == myBarrierIdx;
+  const bool forcedIntermediate = forcedCloseTargetIdx != kNoForcedClose && !targetHit;
+  if (targetHit) {
+    matchend = forcedCloseMatch;
+    forcedCloseTargetIdx = kNoForcedClose;
+  }
+  if (node->closeNested && !activeBarriers.empty() && activeBarriers.back().matchstart == &match) {
+    activeBarriers.pop_back();
+  }
   if (tracingTry && old_gy == current_parse_line && !tryStack.empty()) {
     tryStack.pop_back();
   }
 
-  if (current_parse_line < end_line4parse) {
-    leaveScheme(current_parse_line, &matchend, node);
+  if (forcedIntermediate) {
+    // The inner end did not match. Drop its visible end regions; the enclosing
+    // close-nested block owns the closing token. Pair ends are still closed.
+    const int pos = forcedCloseMatch.s[0];
+    if (current_parse_line < end_line4parse) {
+      forceLeave(node, match, pos);
+    }
+    gx = pos;
   }
-  gx = matchend.e[0];
-  /* (empty-block.test) Check if the consumed scheme is zero-length */
-  bool zeroLength = (match.s[0] == matchend.e[0] && old_gy == current_parse_line);
+  else {
+    if (current_parse_line < end_line4parse) {
+      leaveScheme(current_parse_line, &matchend, node);
+    }
+    gx = matchend.e[0];
+  }
+  /* (empty-block.test) Check if the consumed scheme is zero-length.
+     A forced close must still stop the caller, even when the span is empty. */
+  bool zeroLength = !forcedIntermediate && match.s[0] == matchend.e[0] && old_gy == current_parse_line;
 
   // восстанавливаем старые значения
   scheme_end->setBackTrace(old_reg_str, old_reg_match);
@@ -577,11 +745,84 @@ int TextParser::Impl::searchMatch(const SchemeImpl* cscheme, int no, int lowLen,
   return MATCH_NOTHING;
 }
 
+void TextParser::Impl::popTryLevel()
+{
+  if (!tracingTry) {
+    return;
+  }
+  if (tryStack.empty()) {
+    tryMismatch = true;
+    return;
+  }
+  tryStack.pop_back();
+}
+
+void TextParser::Impl::loadOpenBarriers(ParseCache* node)
+{
+  activeBarriers.clear();
+  std::vector<ParseCache*> chain;
+  for (ParseCache* level = node; level != nullptr && level != cache; level = level->parent) {
+    chain.push_back(level);
+  }
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+    ParseCache* level = *it;
+    if (level->clender == nullptr || !level->clender->closeNested) {
+      continue;
+    }
+    // Cached blocks are resumed after their opening line, so ~ does not apply.
+    activeBarriers.push_back(
+        ActiveBarrier{level->clender, level->backLine, &level->matchstart, -1, -1, level});
+  }
+}
+
+bool TextParser::Impl::findActiveBarrier(size_t ancestorCount, int searchLen, size_t& hitIdx,
+                                         SMatches& hitMatch)
+{
+  bool found = false;
+  int bestPos = 0;
+  for (size_t i = 0; i < ancestorCount; i++) {
+    const ActiveBarrier& barrier = activeBarriers[i];
+    CRegExp* endRe = barrier.node != nullptr ? barrier.node->end.get() : nullptr;
+    if (endRe == nullptr) {
+      continue;
+    }
+    const int barrierSchemeStart = current_parse_line == barrier.startLine ? barrier.schemeStart : -1;
+    if (!endRe->mayMatch(gx, searchLen, barrierSchemeStart, str_chars)) {
+      continue;
+    }
+
+    const UnicodeString* oldStr = nullptr;
+    SMatches* oldMatch = nullptr;
+    if (endRe->hasBackTrace()) {
+      endRe->getBackTrace(&oldStr, &oldMatch);
+      endRe->setBackTrace(barrier.backLine, barrier.matchstart);
+    }
+    SMatches match;
+    const bool ok = endRe->parse(str, gx, searchLen, &match, barrierSchemeStart, -1, &str_chars);
+    if (endRe->hasBackTrace()) {
+      endRe->setBackTrace(oldStr, oldMatch);
+    }
+    if (!ok) {
+      continue;
+    }
+    // Strict < keeps the outermost barrier when two ends start at the same column.
+    if (!found || match.s[0] < bestPos) {
+      found = true;
+      bestPos = match.s[0];
+      hitIdx = i;
+      hitMatch = match;
+    }
+  }
+  return found;
+}
+
 // One scheme, successive lines. Each line: fetch once, fill str_chars,
-// try parent end-RE, then searchMatch until gx reaches that bound.
-// End-RE hit → leave the block. Else next line, or the next maxBlockSize
-// window on this line when chunkLongLines is set.
-bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, bool tryPopOnEnd)
+// try ancestor close-nested ends, then the parent end-RE, then searchMatch
+// until gx reaches that bound. End-RE hit → leave the block. A close-nested
+// end also clips direct content (gx < end) and force-closes nested blocks.
+// Else next line, or the next maxBlockSize window when chunkLongLines is set.
+bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, bool tryPopOnEnd,
+                                bool ownCloseNested)
 {
   len = -1;
 
@@ -622,13 +863,33 @@ bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, b
     }
     endLine = current_parse_line;
 
-    // searches for the end of parent block
+    // Ancestor close-nested ends are checked on the full line. The innermost
+    // activeBarriers entry is this block's own end when ownCloseNested is set;
+    // that end is root_end_re below, not an ancestor.
+    const size_t ancestorCount =
+        ownCloseNested && !activeBarriers.empty() ? activeBarriers.size() - 1 : activeBarriers.size();
+    int barrierPos = -1;
+    size_t barrierIdx = kNoForcedClose;
+    SMatches barrierMatch;
+    if (ancestorCount > 0 && findActiveBarrier(ancestorCount, len, barrierIdx, barrierMatch)) {
+      barrierPos = barrierMatch.s[0];
+    }
+
     int res = 0;
     if (root_end_re && root_end_re->mayMatch(gx, len, schemeStart, str_chars)) {
       res = root_end_re->parse(str, gx, len, &matchend, schemeStart, -1, &str_chars);
     }
+    // Equal start columns or an inner end extending past the barrier: the ancestor barrier wins.
+    const bool barrierWins =
+        barrierPos >= 0 && (!res || matchend.s[0] >= barrierPos || matchend.e[0] > barrierPos);
+    const bool ownHard = res && ownCloseNested && !barrierWins;
+    const bool hardEnd = barrierWins || ownHard;
+
     if (!res) {
       matchend.s[0] = matchend.e[0] = gx + maxBlockSize > len ? len : gx + maxBlockSize;
+    }
+    if (barrierWins) {
+      matchend.s[0] = barrierPos;
     }
 
     int parent_len = len;
@@ -639,9 +900,21 @@ bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, b
     if (lowContentPriority) {
       len = matchend.s[0];
     }
+    // Keep content, including a normal-priority token, from running past a barrier
+    // or past this block's own close-nested end.
+    if (barrierPos >= 0 && barrierPos < len) {
+      len = barrierPos;
+    }
+    if (ownHard && matchend.s[0] < len) {
+      len = matchend.s[0];
+    }
+    if (ownHard || barrierPos >= 0) {
+      parent_len = len;
+    }
 
     int ret = LINE_NEXT;
-    for (; gx <= matchend.s[0];) {  //    '<' or '<=' ???
+    // close-nested uses '<' so a token at the closing column cannot consume it.
+    for (; hardEnd ? gx < matchend.s[0] : gx <= matchend.s[0];) {
       if (breakParsing) {
         current_parse_line = end_line4parse;
         break;
@@ -650,6 +923,11 @@ bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, b
       int re_result =
           searchMatch(baseScheme, current_parse_line, matchend.s[0],
                       matchend.s[0] + maxBlockSize > len ? len : matchend.s[0] + maxBlockSize);
+      if (forcedCloseTargetIdx != kNoForcedClose) {
+        schemeStart = -1;
+        stackLevel--;
+        return true;
+      }
       if ((re_result == MATCH_SCHEME &&
            (old_current_parse_line != current_parse_line || matchend.s[0] < gx)) ||
           (re_result == MATCH_RE && matchend.s[0] < gx))
@@ -669,15 +947,25 @@ bool TextParser::Impl::colorize(CRegExp* root_end_re, bool lowContentPriority, b
       continue;
     }
 
+    if (forcedCloseTargetIdx != kNoForcedClose) {
+      schemeStart = -1;
+      stackLevel--;
+      return true;
+    }
+    if (barrierWins && !breakParsing && current_parse_line < end_line4parse) {
+      COLORER_LOG_DEEPTRACE("[TextParserImpl] close-nested end at line % col %", current_parse_line,
+                           barrierPos);
+      forcedCloseTargetIdx = barrierIdx;
+      forcedCloseMatch = barrierMatch;
+      schemeStart = -1;
+      stackLevel--;
+      return true;
+    }
+
     if (res) {
       schemeStart = -1;
-      if (tracingTry && tryPopOnEnd) {
-        if (tryStack.empty()) {
-          tryMismatch = true;
-        }
-        else {
-          tryStack.pop_back();
-        }
+      if (tryPopOnEnd) {
+        popTryLevel();
       }
       stackLevel--;
       return true;

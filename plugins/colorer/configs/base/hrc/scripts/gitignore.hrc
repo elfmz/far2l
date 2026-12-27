@@ -20,8 +20,9 @@
     <import type="def"/>
 
     <region name="Comment" parent="def:Comment"/>
+    <region name="CommentMark" parent="Comment" spellcheck="no"/>
     <region name="Negation" parent="def:Keyword"/>
-    <region name="Pattern" parent="def:String"/>
+    <region name="Pattern" parent="def:String" spellcheck="no"/>
     <region name="Wildcard" parent="def:Symbol"/>
     <region name="Escape" parent="def:SymbolStrong"/>
     <region name="Error" parent="def:Error"/>
@@ -29,7 +30,7 @@
     <scheme name="gitignore">
       <!-- comments: first char '#'. Pattern below also allows '#' so foo#bar
            stays one token; a hash after whitespace is treated as a comment. -->
-      <regexp match="/#.*$/" region="Comment"/>
+      <regexp match="/(#)(.*)$/" region1="CommentMark" region2="Comment"/>
 
       <!-- negation: first char '!'. Mid-line '!' is eaten by Pattern. -->
       <regexp match="/!/" region="Negation"/>

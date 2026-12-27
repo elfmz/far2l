@@ -103,11 +103,13 @@ class KeyFileHelper : public KeyFileReadHelper
 {
 	std::string _filename;
 	bool _dirty;
+	bool _auto_save = true;
 
 public:
 	KeyFileHelper(const std::string &filename, bool load = true, bool case_insensitive = false);
 	~KeyFileHelper();
 
+	void DisableAutoSave() { _auto_save = false; }
 	bool Save(bool only_if_dirty = true);
 
 	void SetString(const std::string &section, const std::string &name, const std::string &value);

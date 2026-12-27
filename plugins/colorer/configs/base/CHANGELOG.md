@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+### Added
+- [requirements] pip requirements files (`requirements*.txt`): options, PEP 440 specifiers, extras, environment markers, URLs, paths, hashes
+- [asterisk] Asterisk dialplan (`extensions*.conf`): sections, `exten`/`same`, and paired `()`, `{}`, `[]`, `${}`, `$[]`
+- [jsonl] JSON Lines / NDJSON (`.jsonl`, `.ndjson`, `.jsonlines`, `.ldjson`)
+- [far2lmenu] far2l user-menu command: bash/sh with far2l meta-symbols (`Far2lUserMenu.bash`, `.far2lmenu`)
+- [far2lusermenu] far2l `user_menu.ini` (`CommandN` as far2lmenu)
+- [hrd] popular RGB editor palettes: Monokai, Solarized Dark/Light, Dracula, One Dark/Light, Nord, Gruvbox Dark/Light, GitHub Dark/Light, Tokyo Night, VS Code Dark+, Catppuccin Mocha/Latte, Night Owl, Palenight, Ayu Dark/Mirage/Light, Tomorrow Night
+- [hrd] RGB and console Dos Navigator (gray editor, cyan selection)
+- [markdown] regions for color styles: heading levels (Head1Text..Head6Text, Head1Mark..Head6Mark), StrongMark/EmMark, TaskOpen/TaskDone, TableHead/TablePipe/TableRule; children of the regions used before, so existing styles look the same
+
+### Changed
+- [markdown] `**` / `__` and `*` / `_` around strong and emphasized text (`StrongMark`, `EmMark`) are `BlindMark` (`def:Tag`), like `#` and the fence marks, so every bundled style shows them dimmer than the marked text
+
+### Fixed
+- [markdown] a backtick fence info string may not contain a backtick, so a code span on a list continuation is not a fence and the rest of the file stays markdown
+- [markdown] an inline HTML open tag must be complete on one line; `1<<ch` stays plain text instead of coloring the rest of the file as XML
+- [markdown] a valueless HTML attribute ends at the tag; `<what to change>` and `<input disabled>` do not color the rest of the file as an error
+- [markdown] a fence indented 2 or 3 spaces under a list item (`- `, `1. `) keeps its language tag, and the next item, paragraph, or heading is markdown again; the same for the 6-7 and 10-11 space gaps
+- [markdown] a leading `|---|---|` is a table delimiter, so the next `|` row is not a header
+- [markdown] closing `#` of a heading uses the opening level (`Head1Mark`..`Head6Mark`)
+- [markdown] `[ ]` / `[x]` is a task marker only at the start of a list item
+- [markdown] seven or more leading `#` are not an ATX heading
+- [markdown] `***both***` and `___both___` keep an inner emphasis mark
+- [markdown] a table delimiter without a leading `|` starts a table, so a cell span does not color the next rows
+- [markdown] a table inside a list item ends a cell span at `|`, so it does not color the next rows of the item
+- [markdown] a block quote parses inline emphasis, strong text, code, links and pipes
+- [markdown] a raw `|` in a table cell splits a link, including inside the destination; an escaped `\|` stays in the link
+- [markdown] `#Title` without a space is not an ATX heading, and a closing `#` needs a space before it
+- [markdown] `{#anchor}` in a heading is an anchor; the spaces around it are not heading marks
+- [markdown] a block quote inside a list item parses inline emphasis, strong text, code and links
+- [markdown] a delimiter row inside a block quote starts a table, so a cell span ends at `|`
+- [markdown] emphasis, strong text, links and code opened in a table cell no longer color the following rows
+- [hrd] returned hrd `Black from Alex Yaroslavsky`
+
 ## [1.3.0] - 2026-09-05
 
 ### Added

@@ -456,9 +456,8 @@ static bool LoadKeyFileContent(const std::string &filename, struct stat &filesta
 		}
 
 		if (load_attempts > 1000) {
-			fprintf(stderr, "KeyFileHelper: to many attempts to load '%s'\n", filename.c_str());
-			content.resize((r <= 0) ? 0 : (size_t)r);
-			break;
+			fprintf(stderr, "KeyFileHelper: too many attempts to load '%s'\n", filename.c_str());
+			return false;
 		}
 
 		// seems tried to read at the moment when smbd else modifies file
@@ -473,7 +472,7 @@ template <class ValuesProviderT>
 	static bool LoadKeyFile(const std::string &filename, struct stat &filestat, ValuesProviderT values_provider)
 {
 	std::string content;
-	if (!LoadKeyFileContent(filename, filestat,content)) {
+	if (!LoadKeyFileContent(filename, filestat, content)) {
 		return false;
 	}
 
@@ -738,7 +737,9 @@ KeyFileHelper::KeyFileHelper(const std::string &filename, bool load, bool case_i
 
 KeyFileHelper::~KeyFileHelper()
 {
-	Save(true);
+	if (_auto_save) {
+		Save(true);
+	}
 }
 
 static std::atomic<unsigned int> s_tmp_uniq{0};

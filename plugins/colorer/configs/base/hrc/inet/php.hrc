@@ -10,7 +10,7 @@
 	xsi:schemaLocation="http://colorer.sf.net/2003/hrc http://colorer.sf.net/2003/hrc.xsd"
  >
 
-  <type name="php">
+  <type name="php" spellcheck-text="yes">
 
     <annotation><documentation>
        PHP scheme

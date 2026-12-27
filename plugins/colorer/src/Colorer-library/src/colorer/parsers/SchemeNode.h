@@ -59,6 +59,8 @@ class SchemeNodeBlock final : public SchemeNode
   bool innerRegion = false;
   bool lowPriority = false;
   bool lowContentPriority = false;
+  // end closes this block and every block still open inside it
+  bool closeNested = false;
   uUnicodeString schemeName = nullptr;
   SchemeImpl* scheme = nullptr;
   std::unique_ptr<CRegExp> start;

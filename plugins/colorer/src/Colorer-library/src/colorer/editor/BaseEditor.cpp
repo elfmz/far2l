@@ -257,7 +257,7 @@ PairMatch* BaseEditor::getPairMatch(int lineNo, int linePos, LineRegion** lineRe
   }
   LineRegion* pair = nullptr;
   for (LineRegion* l1 = lrStart; l1; l1 = l1->next) {
-    if (l1->region && linePos >= l1->start && linePos <= l1->end &&
+    if (l1->region && l1->end > l1->start && linePos >= l1->start && linePos <= l1->end &&
         (l1->region->hasParent(def_PairStart) || l1->region->hasParent(def_PairEnd)))
     {
       pair = l1;
@@ -328,6 +328,12 @@ PairMatch* BaseEditor::searchPair(int lineNo, int pos, int start_line, int end_l
       pm->pairBalance--;
     }
     if (pm->pairBalance == 0) {
+      // Force-close emits a zero-width PairEnd so an unclosed delimiter does
+      // not steal the enclosing pair. Keep that token for balance, but do not
+      // expose it as a physical closer to navigation consumers.
+      if (pair->end <= pair->start) {
+        return pm;
+      }
       pm->eline = lno;
       pm->setEnd(pair);
       break;

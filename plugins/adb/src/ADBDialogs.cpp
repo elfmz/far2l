@@ -121,7 +121,7 @@ int FarDialogItems::AddInternal(int type, int x1, int y1, int x2, int y2, unsign
     item.X2 = x2;
     item.Y2 = y2;
     item.Focus = 0;
-    item.History = nullptr;
+    item.Param.History = nullptr;
     item.Flags = flags;
     item.DefaultButton = 0;
     item.PtrData = data;

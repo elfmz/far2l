@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <string>
+#include <sstream>
 #include <map>
 #include <unordered_map>
 
@@ -36,6 +37,8 @@ private:
 	bool _isConnected;               // true = connected to device (file mode), false = device selection mode
 	std::string _deviceSerial;
 	std::string _CurrentDir;
+	std::string _lastAdbExecutable;
+	std::ostringstream _diagnosticReport;
 
 	std::shared_ptr<class ADBDevice> _adbDevice;
 	

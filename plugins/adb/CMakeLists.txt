@@ -27,11 +27,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # Add compile definitions
+# DI_MEMOEDIT is currently exposed through far2l's internal dialog API.
 target_compile_definitions(adb PRIVATE
     -DWINPORT_DIRECT
     -DUNICODE
     -D_UNICODE
-    -DFAR_DONT_USE_INTERNALS
+    -DFAR_USE_INTERNALS
     $<$<CONFIG:Debug>:DEBUG=1>
 )
 

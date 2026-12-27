@@ -15,6 +15,7 @@ void SetPanelTitle(wchar_t (&dst)[N], const wchar_t* src) {
 }
 } // namespace
 #include <sstream>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <map>
@@ -30,6 +31,44 @@ void SetPanelTitle(wchar_t (&dst)[N], const wchar_t* src) {
 #include <errno.h>
 #include <utils.h>
 #include <farplug-wide.h>
+
+static bool OpenDiagnosticDialog(const wchar_t *title, const std::string& contents) {
+	const std::wstring text = StrMB2Wide(contents);
+	SMALL_RECT far_rect{};
+	int width = 100;
+	int height = 30;
+	if (g_Info.AdvControl(g_Info.ModuleNumber, ACTL_GETFARRECT, &far_rect, nullptr)) {
+		const int screen_width = far_rect.Right - far_rect.Left + 1;
+		const int screen_height = far_rect.Bottom - far_rect.Top + 1;
+		width = std::max(20, std::min(width, screen_width - 2));
+		height = std::max(6, std::min(height, screen_height - 2));
+	}
+
+	FarDialogItem items[2]{};
+	items[0].Type = DI_SINGLEBOX;
+	items[0].X1 = 0;
+	items[0].Y1 = 0;
+	items[0].X2 = width - 1;
+	items[0].Y2 = height - 1;
+	items[0].PtrData = title;
+
+	items[1].Type = DI_MEMOEDIT;
+	items[1].X1 = 1;
+	items[1].Y1 = 1;
+	items[1].X2 = width - 2;
+	items[1].Y2 = height - 2;
+	items[1].Flags = DIF_READONLY;
+	items[1].Focus = 1;
+	items[1].PtrData = text.c_str();
+	items[1].MaxLen = text.size();
+
+	HANDLE dialog = g_Info.DialogInit(g_Info.ModuleNumber, -1, -1, width, height,
+		nullptr, items, ARRAYSIZE(items), 0, 0, nullptr, 0);
+	if (dialog == INVALID_HANDLE_VALUE) return false;
+	g_Info.DialogRun(dialog);
+	g_Info.DialogFree(dialog);
+	return true;
+}
 
 // CheckOverwrite return codes. RENAME/NEWER returned as-is — caller must handle.
 enum CollisionAction { CA_PROCEED = 0, CA_SKIP = 1, CA_ABORT = 2, CA_RENAME = 3, CA_NEWER = 4 };
@@ -552,6 +591,14 @@ int ADBPlugin::ProcessKey(int Key, unsigned int ControlState)
 {
 	// Handle ENTER in device selection mode (when not connected)
 	if (!_isConnected && Key == VK_RETURN && ControlState == 0) {
+		const std::string selected = GetCurrentPanelItemDeviceName();
+		if (selected == "<No adb>" || selected == "<Not found>") {
+			if (!OpenDiagnosticDialog(L"ADB details", _diagnosticReport.str())) {
+				static const wchar_t *msg[] = {L"ADB", L"Could not open the ADB details.", L"OK"};
+				g_Info.Message(g_Info.ModuleNumber, FMSG_WARNING, nullptr, msg, ARRAYSIZE(msg), 1);
+			}
+			return TRUE;
+		}
 		return ByKey_TryEnterSelectedDevice() ? TRUE : FALSE;
 	}
 	// F5/F6 full intercept — far2l ShellCopy never fires, single dialog via unified parser.
@@ -1725,14 +1772,14 @@ int ADBPlugin::GetDeviceData(PluginPanelItem **pPanelItem, int *pItemsNumber)
 	}
 
 	if (deviceInfos.empty()) {
-		const bool adbMissing = ADBShell::findAdbExecutable().empty();
+		const bool adbMissing = _lastAdbExecutable.empty();
 		DBG("No ADB devices found (adbMissing=%d)\n", (int)adbMissing);
 		SetPanelTitle(_PanelTitle, Lng(adbMissing ? MNoAdbPanelTitle : MNoDevicesPanelTitle));
 		PluginPanelItem placeholder{};
 		placeholder.FindData.lpwszFileName = ADBDevice::AllocateItemString(adbMissing ? "<No adb>" : "<Not found>");
 		placeholder.FindData.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
 		wchar_t **cd = new wchar_t*[3];
-		cd[0] = ADBDevice::AllocateItemString(adbMissing ? "<check $PATH>" : "<Connect device>");
+		cd[0] = ADBDevice::AllocateItemString("<ENTER for details>");
 		cd[1] = ADBDevice::AllocateItemString("");
 		cd[2] = ADBDevice::AllocateItemString("");
 		placeholder.CustomColumnData = cd;
@@ -1891,7 +1938,33 @@ bool ADBPlugin::ConnectToDevice(const std::string &deviceSerial)
 
 std::vector<ADBPlugin::DeviceInfo> ADBPlugin::EnumerateDevices() {
 	std::vector<DeviceInfo> devices;
-	std::string output = ADBShell::adbExec("devices -l");
+	_diagnosticReport.str("");
+	_diagnosticReport.clear();
+	_lastAdbExecutable = ADBShell::findAdbExecutable(&_diagnosticReport);
+	std::string output;
+	if (!_lastAdbExecutable.empty())
+		output = ADBShell::adbExec("devices -l");
+	_diagnosticReport << "\n\nDevice discovery\n";
+	if (_lastAdbExecutable.empty())
+		_diagnosticReport << "Command: not run because no ADB executable was found.\n";
+	else
+		_diagnosticReport << "Command: \"" << _lastAdbExecutable << "\" devices -l\n";
+	_diagnosticReport << "Output:\n";
+	if (output.empty())
+		_diagnosticReport << "(adb returned no output)\n";
+	else
+		_diagnosticReport << output;
+	_diagnosticReport << "\n\nWireless debugging (Android 11 and newer):\n"
+			<< "1. Put the device and this computer on the same Wi-Fi network.\n"
+			<< "2. On the device, enable Developer options > Wireless debugging.\n"
+			<< "3. Choose Pair device with pairing code. Run: adb pair <ip>:<pairing-port>\n"
+			<< "4. Enter the displayed code, then run: adb connect <ip>:<connection-port>\n"
+			<< "   Use the connection address and port shown by Wireless debugging; it may differ\n"
+			<< "   from the pairing port. Refresh this panel after connecting.\n\n"
+			<< "Older Android versions: connect over USB first, enable USB debugging, run\n"
+			<< "adb tcpip 5555, then run adb connect <device-ip>:5555 on the same network.\n\n"
+			<< "USB: enable USB debugging, connect the device, unlock it, and accept the\n"
+			<< "authorization prompt. Refresh this panel after connecting.\n";
 	if (output.empty()) return devices;
 
 	std::istringstream stream(output);

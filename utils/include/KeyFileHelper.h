@@ -41,9 +41,6 @@ public:
 	bool SectionLoaded() const { return _section_loaded; }
 };
 
-// Strict loading rejects short or changing files without the legacy retry loop.
-enum class KeyFileReadMode { Legacy, Strict };
-
 class KeyFileReadHelper
 {
 protected:
@@ -77,8 +74,6 @@ protected:
 
 public:
 	KeyFileReadHelper(const std::string &filename, const char *load_only_section = nullptr, bool case_insensitive = false);
-	KeyFileReadHelper(const std::string &filename, KeyFileReadMode mode,
-		const char *load_only_section = nullptr, bool case_insensitive = false);
 
 	bool IsLoaded() const { return _loaded; }
 
@@ -108,12 +103,13 @@ class KeyFileHelper : public KeyFileReadHelper
 {
 	std::string _filename;
 	bool _dirty;
+	bool _auto_save = true;
 
 public:
 	KeyFileHelper(const std::string &filename, bool load = true, bool case_insensitive = false);
-	KeyFileHelper(const std::string &filename, KeyFileReadMode mode, bool load = true, bool case_insensitive = false);
 	~KeyFileHelper();
 
+	void DisableAutoSave() { _auto_save = false; }
 	bool Save(bool only_if_dirty = true);
 
 	void SetString(const std::string &section, const std::string &name, const std::string &value);

@@ -6,7 +6,6 @@
 #include <farcolor.h>
 #include <farkeys.h>
 #include <fcntl.h>
-#include <os_call.hpp>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <utils.h>
@@ -114,98 +113,37 @@ int settingsSaveError(const std::string& path)
   return mSettingsSaveFailed;
 }
 
-struct KeyFileSnapshot {
-  struct stat version {};
-  bool exists = false;
-  std::string contents;
-};
-
-bool readKeyFileSnapshot(const std::string& target, KeyFileSnapshot& snapshot)
-{
-  snapshot.exists = lstat(target.c_str(), &snapshot.version) == 0;
-  if (!snapshot.exists) {
-    return errno == ENOENT;
-  }
-  if (!S_ISREG(snapshot.version.st_mode)) {
-    return false;
-  }
-  FDScope source(target.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
-  struct stat opened {};
-  if (!source.Valid() || fstat(source, &opened) != 0 || !sameFileVersion(snapshot.version, opened) ||
-      opened.st_size < 0 || static_cast<std::uintmax_t>(opened.st_size) > snapshot.contents.max_size()) {
-    return false;
-  }
-  try {
-    snapshot.contents.resize(static_cast<size_t>(opened.st_size));
-  } catch (const std::bad_alloc&) {
-    return false;
-  }
-  return ReadAll(source, snapshot.contents.data(), snapshot.contents.size()) == snapshot.contents.size() &&
-      fstat(source, &opened) == 0 && sameFileVersion(snapshot.version, opened);
-}
-
 template<class Update>
 bool updateKeyFile(const std::string& path, Update update)
+try
 {
   const auto target = keyFileTarget(path);
-  const auto slash = target.rfind('/');
-  const auto directory = slash == std::string::npos ? std::string() : target.substr(0, slash + 1);
-  constexpr int lockFlags = O_CREAT | O_RDWR | O_CLOEXEC;
-  FDScope lock((target + ".lock").c_str(), lockFlags, 0600);
-  // A resolved symlink target can already use the filesystem's full basename length.
-  if (!lock.Valid() && errno == ENAMETOOLONG) {
-    lock = open((directory + ".colorer-settings.lock").c_str(), lockFlags, 0600);
-  }
+  FDScope lock((target + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (!lock.Valid() || flock(lock, LOCK_EX | LOCK_NB) != 0) {
     return false;
   }
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    KeyFileSnapshot original;
-    if (!readKeyFileSnapshot(target, original)) {
-      return false;
-    }
-
-    // Any destructor retry can only modify the temporary file.
-    std::string staged = directory + ".colorer.XXXXXX";
-    FDScope snapshot(mkstemp(staged.data()));
-    if (!snapshot.Valid()) {
-      return false;
-    }
-    UnlinkScope cleanup(staged);
-    if (WriteAll(snapshot, original.contents.data(), original.contents.size()) != original.contents.size() ||
-        (original.exists && fchmod(snapshot, (original.version.st_mode | 0600) & 0777) != 0)) {
-      return false;
-    }
-    snapshot.CheckedClose();
-    {
-      KeyFileHelper file(staged, KeyFileReadMode::Strict);
-      if (!file.IsLoaded()) {
-        return false;
-      }
-      update(file);
-      if (!file.Save(false)) {
-        return false;
-      }
-    }
-
-    if (!original.exists) {
-      if (os_call_int(link, staged.c_str(), target.c_str()) == 0) {
-        return true;
-      }
-      if (errno == EEXIST) {
-        continue; // Merge with the file the other writer created.
-      }
-      return false;
-    }
-
-    struct stat current {};
-    if (lstat(target.c_str(), &current) != 0 || !sameFileVersion(original.version, current) ||
-        os_call_int(rename, staged.c_str(), target.c_str()) != 0) {
-      return false;
-    }
-    cleanup = "";
-    return true;
+  struct stat entry {};
+  const bool exists = lstat(target.c_str(), &entry) == 0;
+  if (exists ? !S_ISREG(entry.st_mode) : errno != ENOENT) {
+    return false;
   }
+  KeyFileHelper file(target, exists);
+  // A failed explicit save should not be retried by the destructor.
+  file.DisableAutoSave();
+  if (exists && !file.IsLoaded()) {
+    return false;
+  }
+
+  update(file);
+  const bool stillExists = lstat(target.c_str(), &entry) == 0;
+  if (exists ? (!stillExists || !sameFileVersion(entry, file.LoadedFileStat()))
+             : (stillExists || errno != ENOENT)) {
+    return false;
+  }
+  return file.Save();
+}
+catch (const std::bad_alloc&)
+{
   return false;
 }
 
@@ -1588,11 +1526,14 @@ bool FarEditorSet::readSpellingSettings()
     if (S_ISLNK(entry.st_mode) && stat(spellingIni.c_str(), &entry) != 0) {
       return false;
     }
+    if (!S_ISREG(entry.st_mode)) {
+      return false;
+    }
     if (spellingSettings && sameFileVersion(entry, spellingSettings->LoadedFileStat())) {
       return true;
     }
 
-    auto settings = std::make_unique<KeyFileReadHelper>(spellingIni, KeyFileReadMode::Strict);
+    auto settings = std::make_unique<KeyFileReadHelper>(spellingIni);
     if (!settings->IsLoaded() || stat(spellingIni.c_str(), &entry) != 0 ||
         !sameFileVersion(entry, settings->LoadedFileStat())) {
       return false;

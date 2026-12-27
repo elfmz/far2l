@@ -6,8 +6,6 @@
 #include <assert.h>
 #include <algorithm>
 #include <atomic>
-#include <cstdint>
-#include <new>
 #include <stdexcept>
 #include <algorithm>
 
@@ -427,33 +425,6 @@ static inline mode_t MakeFileMode(struct stat &filestat)
 	return (filestat.st_mode | 0600) & 0777;
 }
 
-static bool LoadKeyFileContentStrict(const std::string &filename, struct stat &filestat, std::string &content)
-{
-	FDScope fd(open(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-	if (!fd.Valid() || fstat(fd, &filestat) != 0 || !S_ISREG(filestat.st_mode)
-			|| filestat.st_size < 0 || static_cast<std::uintmax_t>(filestat.st_size) > content.max_size()) {
-		return false;
-	}
-
-	try {
-		content.resize(static_cast<size_t>(filestat.st_size));
-	} catch (const std::bad_alloc &) {
-		return false;
-	}
-	for (size_t offset = 0; offset < content.size();) {
-		const auto count = read(fd, content.data() + offset, content.size() - offset);
-		if (count <= 0) {
-			return false;
-		}
-		offset += static_cast<size_t>(count);
-	}
-
-	struct stat current {};
-	return fstat(fd, &current) == 0 && current.st_size == filestat.st_size
-		&& current.st_mtim.tv_sec == filestat.st_mtim.tv_sec && current.st_mtim.tv_nsec == filestat.st_mtim.tv_nsec
-		&& current.st_ctim.tv_sec == filestat.st_ctim.tv_sec && current.st_ctim.tv_nsec == filestat.st_ctim.tv_nsec;
-}
-
 static bool LoadKeyFileContent(const std::string &filename, struct stat &filestat, std::string &content)
 {
 	for (size_t load_attempts = 0;; ++load_attempts) {
@@ -485,9 +456,8 @@ static bool LoadKeyFileContent(const std::string &filename, struct stat &filesta
 		}
 
 		if (load_attempts > 1000) {
-			fprintf(stderr, "KeyFileHelper: to many attempts to load '%s'\n", filename.c_str());
-			content.resize((r <= 0) ? 0 : (size_t)r);
-			break;
+			fprintf(stderr, "KeyFileHelper: too many attempts to load '%s'\n", filename.c_str());
+			return false;
 		}
 
 		// seems tried to read at the moment when smbd else modifies file
@@ -499,12 +469,10 @@ static bool LoadKeyFileContent(const std::string &filename, struct stat &filesta
 }
 
 template <class ValuesProviderT>
-	static bool LoadKeyFile(const std::string &filename, struct stat &filestat, ValuesProviderT values_provider,
-		KeyFileReadMode mode = KeyFileReadMode::Legacy)
+	static bool LoadKeyFile(const std::string &filename, struct stat &filestat, ValuesProviderT values_provider)
 {
 	std::string content;
-	const auto load = mode == KeyFileReadMode::Strict ? LoadKeyFileContentStrict : LoadKeyFileContent;
-	if (!load(filename, filestat, content)) {
+	if (!LoadKeyFileContent(filename, filestat, content)) {
 		return false;
 	}
 
@@ -580,12 +548,6 @@ KeyFileReadSection::KeyFileReadSection(const std::string &filename, const std::s
 ///////////////////////////////////
 
 KeyFileReadHelper::KeyFileReadHelper(const std::string &filename, const char *load_only_section, bool case_insensitive)
-	: KeyFileReadHelper(filename, KeyFileReadMode::Legacy, load_only_section, case_insensitive)
-{
-}
-
-KeyFileReadHelper::KeyFileReadHelper(const std::string &filename, KeyFileReadMode mode,
-	const char *load_only_section, bool case_insensitive)
 	: _kf(case_insensitive), _case_insensitive(case_insensitive)
 {
 	// intentionally comparing pointer values
@@ -609,7 +571,7 @@ KeyFileReadHelper::KeyFileReadHelper(const std::string &filename, KeyFileReadMod
 			}
 
 			return nullptr;
-		}, mode
+		}
 	);
 
 	if (!_loaded) {
@@ -757,13 +719,8 @@ bool KeyFileReadHelper::GetBytes(std::vector<unsigned char> &out, const std::str
 
 /////////////////////////////////////////////////////////////
 KeyFileHelper::KeyFileHelper(const std::string &filename, bool load, bool case_insensitive)
-	: KeyFileHelper(filename, KeyFileReadMode::Legacy, load, case_insensitive)
-{
-}
-
-KeyFileHelper::KeyFileHelper(const std::string &filename, KeyFileReadMode mode, bool load, bool case_insensitive)
 	:
-	KeyFileReadHelper(filename, mode, load ? nullptr : &sDontLoadLiteral[0], case_insensitive),
+	KeyFileReadHelper(filename, load ? nullptr : &sDontLoadLiteral[0], case_insensitive),
 	_filename(filename),
 	_dirty(!load)
 {
@@ -780,7 +737,9 @@ KeyFileHelper::KeyFileHelper(const std::string &filename, KeyFileReadMode mode, 
 
 KeyFileHelper::~KeyFileHelper()
 {
-	Save(true);
+	if (_auto_save) {
+		Save(true);
+	}
 }
 
 static std::atomic<unsigned int> s_tmp_uniq{0};

@@ -8725,6 +8725,28 @@ FSShortcut
 "Введіть нову закладку:"
 "Увядзіце новую закладку:"
 
+FSShortcutName
+"Имя закладки (необязательно):"
+"Bookmark name (optional):"
+"Název zkratky (nepovinné):"
+"Name der Verknüpfung (optional):"
+"A gyorsbillentyű neve (opcionális):"
+"Nazwa skrótu (opcjonalnie):"
+"Nombre del marcador (opcional):"
+"Назва закладки (необов'язково):"
+"Назва закладкі (неабавязкова):"
+
+BookmarkUpdateFailed
+"Не удалось сохранить изменения закладок."
+"Could not save bookmark changes."
+"Změny zkratek se nepodařilo uložit."
+"Änderungen an Verknüpfungen konnten nicht gespeichert werden."
+"A gyorsbillentyűk módosításait nem sikerült menteni."
+"Nie udało się zapisać zmian skrótów."
+"No se pudieron guardar los cambios en los marcadores."
+"Не вдалося зберегти зміни закладок."
+"Не ўдалося захаваць змены закладак."
+
 NeedNearPath
 "Перейти в ближайшую доступную папку?"
 "Jump to the nearest existing folder?"

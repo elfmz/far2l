@@ -37,169 +37,325 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "keys.hpp"
 #include "lang.hpp"
 #include "vmenu.hpp"
-#include "cmdline.hpp"
 #include "ctrlobj.hpp"
 #include "filepanels.hpp"
 #include "panel.hpp"
-#include "filelist.hpp"
-#include "KeyFileHelper.h"
 #include "message.hpp"
-#include "stddlg.hpp"
 #include "pathmix.hpp"
 #include "strmix.hpp"
 #include "interf.hpp"
 #include "dialog.hpp"
 #include "DialogBuilder.hpp"
-#include <farplug-wide.h>
-#include "plugins.hpp"
+#include <optional>
 
 static const wchar_t HelpBookmarks[] = L"Bookmarks";
 
-static int ShowBookmarksMenuIteration(int Pos)
+FARString BookmarkDisplayName(const Bookmark &bookmark)
 {
-	int ExitCode = -1;
-	Bookmarks b;
-	{
-		int I;
-		MenuItemEx ListItem;
-		VMenu FolderList(Msg::BookmarksTitle, nullptr, 0, ScrY - 4);
-		FolderList.SetFlags(VMENU_WRAPMODE);	// VMENU_SHOWAMPERSAND|
-		FolderList.SetHelp(HelpBookmarks);
-		FolderList.SetPosition(-1, -1, 0, 0);
-		FolderList.SetBottomTitle(Msg::BookmarkBottom);
+	if (!bookmark.Name.IsEmpty())
+		return bookmark.Name;
 
-		for (I = 0;; I++) {
-			FARString strFolderName, strPlugin;
-			FARString strValueName;
-			ListItem.Clear();
-			b.Get(I, &strFolderName, &strPlugin);
-			// TruncStr(strFolderName,60);
+	FARString path = bookmark.PluginFile;
+	if (!path.IsEmpty())
+		path += WGOOD_SLASH;
+	path += bookmark.ExpandedPath();
 
-			if (strFolderName.IsEmpty()) {
-				strFolderName = strPlugin.IsEmpty() ? Msg::ShortcutNone : Msg::ShortcutPlugin;
-			}
+	if (path.IsEmpty() && !bookmark.Plugin.IsEmpty()) {
+		path = L"@";
+		path += bookmark.Plugin;
+	}
+	return path;
+}
 
-			// wxWidgets doesn't distinguish right/left modifiers
-			//			ListItem.strName.Format(L"%ls+&%d   %ls", Msg::RightCtrl.CPtr(), I ,strFolderName.CPtr());
-			if (I < 10) {
-				ListItem.strName.Format(L"[%ls | Ctrl+Alt] + &%d   %ls", Msg::RightCtrl.CPtr(), I,
-						strFolderName.CPtr());
-			} else {
-				ListItem.strName.Format(L"%ls", strFolderName.CPtr());
-			}
-			ListItem.SetSelect(I == Pos);
-			FolderList.AddItem(&ListItem);
+static bool SaveBookmarkChanges(int index, const BookmarkList &original, const BookmarkList &updated,
+		Bookmark *draft = nullptr)
+{
+	if (Bookmarks::Replace(index, original, updated))
+		return true;
 
-			if (I >= 10 && strFolderName == Msg::ShortcutNone) {
+	if (draft) {
+		DialogBuilder recovery(Msg::Error, HelpBookmarks);
+		recovery.AddText(Msg::BookmarkUpdateFailed);
+		recovery.AddText(Msg::FSShortcut);
+		recovery.AddEditField(&draft->Path, 50, nullptr, DIF_READONLY | DIF_SELECTONENTRY);
+		recovery.AddText(Msg::FSShortcutName);
+		recovery.AddEditField(&draft->Name, 50, nullptr, DIF_READONLY | DIF_SELECTONENTRY);
+		recovery.AddSeparator();
+		int buttonId;
+		auto button = recovery.AddButton(Msg::Ok, buttonId);
+		button->DefaultButton = TRUE;
+		button->Flags |= DIF_CENTERGROUP;
+		recovery.ShowDialog();
+	} else {
+		Message(MSG_WARNING, 1, Msg::Error, Msg::BookmarkUpdateFailed, Msg::Ok);
+	}
+	return false;
+}
+
+enum class BookmarkEditResult { Cancelled, Saved, Failed };
+
+static BookmarkEditResult EditBookmark(int index, const BookmarkList &bookmarks, int selected)
+{
+	Bookmark draft = bookmarks.empty() ? Bookmark{} : bookmarks[selected];
+	const FARString originalPath = draft.Path;
+	DialogBuilder builder(Msg::BookmarksTitle, HelpBookmarks);
+	builder.AddText(Msg::FSShortcut);
+	builder.AddEditField(&draft.Path, 50, L"FS_Path", DIF_EDITPATH);
+	builder.AddText(Msg::FSShortcutName);
+	builder.AddEditField(&draft.Name, 50);
+	builder.AddOKCancel();
+
+	if (!builder.ShowDialog())
+		return BookmarkEditResult::Cancelled;
+
+	Bookmark bookmark = draft;
+	if (bookmark.Path != originalPath) {
+		Unquote(bookmark.Path);
+		if (!IsLocalRootPath(bookmark.Path))
+			DeleteEndSlash(bookmark.Path);
+
+		if (bookmark.Plugin.IsEmpty() && apiGetFileAttributes(bookmark.ExpandedPath()) == INVALID_FILE_ATTRIBUTES) {
+			WINPORT(SetLastError)(ERROR_PATH_NOT_FOUND);
+			if (Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::Error, bookmark.Path,
+						Msg::SaveThisShortcut, Msg::Yes, Msg::No))
+				return BookmarkEditResult::Cancelled;
+		}
+	}
+
+	auto updated = bookmarks;
+	if (updated.empty()) {
+		if (!bookmark.Empty())
+			updated.push_back(bookmark);
+	} else if (bookmark.Empty()) {
+		updated.erase(updated.begin() + selected);
+	} else {
+		updated[selected] = bookmark;
+	}
+
+	return SaveBookmarkChanges(index, bookmarks, updated, &draft)
+			? BookmarkEditResult::Saved : BookmarkEditResult::Failed;
+}
+
+static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::optional<int> editPosition = {})
+{
+	FARString title;
+	title.Format(L"%ls (%d)", Msg::BookmarksTitle.CPtr(), index);
+	VMenu menu(title, nullptr, 0, ScrY - 4);
+	menu.SetFlags(VMENU_WRAPMODE | VMENU_SHOWAMPERSAND);
+	menu.SetHelp(HelpBookmarks);
+	menu.SetPosition(-1, -1, 0, 0);
+	if (editPosition)
+		menu.SetBottomTitle(Msg::BookmarkBottom);
+
+	const int count = int(bookmarks.size());
+	const int initialPosition = std::min(editPosition.value_or(0), count - 1);
+	for (int i = 0; i < count; ++i) {
+		MenuItemEx item;
+		item.strName = BookmarkDisplayName(bookmarks[i]);
+		item.SetSelect(i == initialPosition);
+		menu.AddItem(&item);
+	}
+	if (!count) {
+		MenuItemEx item;
+		item.strName = Msg::ShortcutNone;
+		menu.AddItem(&item);
+	}
+
+	if (!editPosition) {
+		menu.Process();
+		return menu.Modal::GetExitCode();
+	}
+
+	menu.Show();
+	while (!menu.Done()) {
+		const auto key = menu.ReadInput();
+		const int selected = menu.GetSelectPos();
+		if (selected < 0) {
+			menu.ProcessInput();
+			continue;
+		}
+
+		switch (key) {
+			case KEY_INS:
+			case KEY_NUMPAD0:
+			case KEY_CTRLN:
+				if (const auto saved = CtrlObject->Cp()->ActivePanel->SaveShortcutFolder(index))
+					return *saved;
+				Message(MSG_WARNING, 1, Msg::Error, Msg::BookmarkUpdateFailed, Msg::Ok);
+				break;
+
+			case KEY_F4:
+				if (EditBookmark(index, bookmarks, selected) != BookmarkEditResult::Cancelled)
+					return selected;
+				break;
+
+			case KEY_DEL:
+			case KEY_NUMDEL:
+				if (count) {
+					auto updated = bookmarks;
+					updated.erase(updated.begin() + selected);
+					SaveBookmarkChanges(index, bookmarks, updated);
+					return selected;
+				}
+				break;
+
+			case KEY_SHIFTUP:
+			case KEY_SHIFTNUMPAD8:
+			case KEY_SHIFTNUMPAD2:
+			case KEY_SHIFTDOWN: {
+				const int other = selected + (key == KEY_SHIFTUP || key == KEY_SHIFTNUMPAD8 ? -1 : 1);
+				if (other >= 0 && other < count) {
+					auto updated = bookmarks;
+					std::swap(updated[selected], updated[other]);
+					return SaveBookmarkChanges(index, bookmarks, updated) ? other : selected;
+				}
 				break;
 			}
+
+			default:
+				menu.ProcessInput();
+				break;
 		}
-
-		FolderList.Show();
-
-		while (!FolderList.Done()) {
-			const auto Key = FolderList.ReadInput();
-			int SelPos = FolderList.GetSelectPos();
-
-			switch (Key) {
-				case KEY_SHIFTUP:
-					if (SelPos == 0)
-						return SelPos;
-
-				case KEY_SHIFTDOWN: {
-					FARString strDir, strPluginModule, strPluginFile, strPluginData;
-					if (!b.Get(SelPos, &strDir, &strPluginModule, &strPluginFile, &strPluginData))
-						return (SelPos);
-
-					const int OtherPos = (Key == KEY_SHIFTUP) ? SelPos - 1 : SelPos + 1;
-					FARString strOtherDir, strOtherPluginModule, strOtherPluginFile, strOtherPluginData;
-					b.Get(OtherPos, &strOtherDir, &strOtherPluginModule, &strOtherPluginFile,
-							&strOtherPluginData);
-					b.Set(OtherPos, &strDir, &strPluginModule, &strPluginFile, &strPluginData);
-					b.Set(SelPos, &strOtherDir, &strOtherPluginModule, &strOtherPluginFile,
-							&strOtherPluginData);
-
-					return (OtherPos);
-				}
-
-				case KEY_NUMDEL:
-				case KEY_DEL:
-					b.Clear(SelPos);
-					return (SelPos);
-
-				case KEY_NUMPAD0:
-				case KEY_INS: 
-				case KEY_CTRLN: {
-					Panel *ActivePanel = CtrlObject->Cp()->ActivePanel;
-					FARString strNewDir, strNewPluginModule, strNewPluginFile, strNewPluginData;
-					CtrlObject->CmdLine->GetCurDir(strNewDir);
-
-					if (ActivePanel->GetMode() == PLUGIN_PANEL) {
-						OpenPluginInfo Info;
-						ActivePanel->GetOpenPluginInfo(&Info);
-						PluginHandle *ph = (PluginHandle *)ActivePanel->GetPluginHandle();
-						strNewPluginModule = ph->pPlugin->GetModuleName();
-						strNewPluginFile = Info.HostFile;
-						strNewPluginData = Info.ShortcutData;
-					}
-
-					b.Set(SelPos, &strNewDir, &strNewPluginModule, &strNewPluginFile, &strNewPluginData);
-					return (SelPos);
-				}
-				case KEY_F4: {
-					FARString strNewDir;
-					b.Get(SelPos, &strNewDir);
-					FARString strTemp = strNewDir;
-
-					DialogBuilder Builder(Msg::BookmarksTitle, HelpBookmarks);
-					Builder.AddText(Msg::FSShortcut);
-					Builder.AddEditField(&strNewDir, 50, L"FS_Path", DIF_EDITPATH);
-					//...
-					Builder.AddOKCancel();
-
-					if (Builder.ShowDialog()) {
-						Unquote(strNewDir);
-
-						if (!IsLocalRootPath(strNewDir))
-							DeleteEndSlash(strNewDir);
-
-						BOOL Saved = TRUE;
-						apiExpandEnvironmentStrings(strNewDir, strTemp);
-
-						if (apiGetFileAttributes(strTemp) == INVALID_FILE_ATTRIBUTES) {
-							WINPORT(SetLastError)(ERROR_PATH_NOT_FOUND);
-							Saved = !Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::Error, strNewDir,
-									Msg::SaveThisShortcut, Msg::Yes, Msg::No);
-						}
-
-						if (Saved) {
-							b.Set(SelPos, &strNewDir);
-							return (SelPos);
-						}
-					}
-
-					break;
-				}
-				default:
-					FolderList.ProcessInput();
-					break;
-			}
-		}
-
-		ExitCode = FolderList.Modal::GetExitCode();
-		FolderList.Hide();
 	}
-
-	if (ExitCode >= 0) {
-		CtrlObject->Cp()->ActivePanel->ExecShortcutFolder(ExitCode);
-	}
-
 	return -1;
 }
 
-void ShowBookmarksMenu(int Pos)
+BookmarkSelection SelectBookmark(int index, Bookmark &bookmark)
 {
-	while (Pos != -1) {
-		Pos = ShowBookmarksMenuIteration(Pos);
+	auto bookmarks = Bookmarks().Get(index);
+	if (bookmarks.empty())
+		return BookmarkSelection::Empty;
+
+	const int selected = bookmarks.size() == 1 ? 0 : RunBookmarkPicker(index, bookmarks);
+	if (selected < 0)
+		return BookmarkSelection::Cancelled;
+
+	auto &choice = bookmarks[selected];
+	choice.Path = choice.ExpandedPath();
+	if (choice.Empty())
+		return BookmarkSelection::Empty;
+
+	bookmark = std::move(choice);
+	return BookmarkSelection::Selected;
+}
+
+static void ManageBookmarks(int index)
+{
+	for (int selected = 0; selected >= 0;)
+		selected = RunBookmarkPicker(index, Bookmarks().Get(index), selected);
+}
+
+bool DeleteBookmark(int index, const BookmarkList &bookmarks)
+{
+	if (bookmarks.size() <= 1)
+		return SaveBookmarkChanges(index, bookmarks, {});
+
+	ManageBookmarks(index);
+	return true;
+}
+
+static int RunBookmarksMenu(int pos, int &choice)
+{
+	Bookmarks bookmarks;
+	VMenu menu(Msg::BookmarksTitle, nullptr, 0, ScrY - 4);
+	menu.SetFlags(VMENU_WRAPMODE);
+	menu.SetHelp(HelpBookmarks);
+	menu.SetPosition(-1, -1, 0, 0);
+	menu.SetBottomTitle(Msg::BookmarkBottom);
+
+	for (int index = 0;; ++index) {
+		const auto entries = bookmarks.Get(index);
+		FARString name = entries.empty() ? FARString(Msg::ShortcutNone) : BookmarkDisplayName(entries.front());
+		ReplaceStrings(name, L"&", L"&&", -1);
+
+		MenuItemEx item;
+		if (index < BookmarkHotkeyCount) {
+			item.strName.Format(L"[%ls | Ctrl+Alt] + &%d   %ls", Msg::RightCtrl.CPtr(), index, name.CPtr());
+			if (entries.size() > 1)
+				item.Flags |= MIF_SUBMENU;
+		} else {
+			item.strName = name;
+		}
+		item.SetSelect(index == pos);
+		menu.AddItem(&item);
+
+		if (index >= BookmarkHotkeyCount && entries.empty())
+			break;
 	}
+
+	menu.Show();
+	while (!menu.Done()) {
+		const auto key = menu.ReadInput();
+		const int selected = menu.GetSelectPos();
+		if (selected < 0) {
+			menu.ProcessInput();
+			continue;
+		}
+		switch (key) {
+			case KEY_SHIFTUP:
+			case KEY_SHIFTNUMPAD8:
+			case KEY_SHIFTNUMPAD2:
+			case KEY_SHIFTDOWN: {
+				const int other = selected + (key == KEY_SHIFTUP || key == KEY_SHIFTNUMPAD8 ? -1 : 1);
+				if (other >= 0 && other < menu.GetItemCount())
+					return Bookmarks::Swap(selected, other, bookmarks.Get(selected), bookmarks.Get(other))
+							? other : selected;
+				break;
+			}
+
+			case KEY_DEL:
+			case KEY_NUMDEL:
+				DeleteBookmark(selected, bookmarks.Get(selected));
+				return selected;
+
+			case KEY_INS:
+			case KEY_NUMPAD0:
+			case KEY_CTRLN: {
+				const auto entries = bookmarks.Get(selected);
+				const Bookmark empty;
+				const auto *displayed = selected < BookmarkHotkeyCount ? nullptr
+						: entries.empty() ? &empty : &entries.front();
+				if (!CtrlObject->Cp()->ActivePanel->SaveShortcutFolder(selected, displayed))
+					Message(MSG_WARNING, 1, Msg::Error, Msg::BookmarkUpdateFailed, Msg::Ok);
+				return selected;
+			}
+
+			case KEY_F4: {
+				const auto entries = bookmarks.Get(selected);
+				if (entries.size() > 1) {
+					ManageBookmarks(selected);
+					return selected;
+				}
+				if (EditBookmark(selected, entries, 0) != BookmarkEditResult::Cancelled)
+					return selected;
+				break;
+			}
+
+			case KEY_RIGHT:
+			case KEY_NUMPAD6:
+				if (selected < BookmarkHotkeyCount) {
+					ManageBookmarks(selected);
+					return selected;
+				}
+				menu.ProcessInput();
+				break;
+
+			default:
+				menu.ProcessInput();
+				break;
+		}
+	}
+
+	choice = menu.Modal::GetExitCode();
+	return -1;
+}
+
+void ShowBookmarksMenu(int pos)
+{
+	int choice = -1;
+	while (pos >= 0)
+		pos = RunBookmarksMenu(pos, choice);
+
+	if (choice >= 0)
+		CtrlObject->Cp()->ActivePanel->ExecShortcutFolder(choice);
 }

@@ -717,7 +717,7 @@ int Edit::RecurseProcessKey(FarKey Key)
 }
 
 // Функция вставки всякой хреновени - от шорткатов до имен файлов
-int Edit::ProcessInsPath(FarKey Key, int PrevSelStart, int PrevSelEnd)
+int Edit::ProcessInsPath(FarKey Key, int PrevSelStart, int PrevSelEnd, bool WasMarkingBlock)
 {
 	MyEcoLazy::Use my(fields);
 	int RetCode = FALSE;
@@ -725,10 +725,20 @@ int Edit::ProcessInsPath(FarKey Key, int PrevSelStart, int PrevSelEnd)
 
 	if (Key >= KEY_RCTRL0 && Key <= KEY_RCTRL9)		// шорткаты?
 	{
-		FARString strPluginModule, strPluginFile, strPluginData;
-
-		if (Bookmarks().Get(Key - KEY_RCTRL0, &strPathName, &strPluginModule, &strPluginFile, &strPluginData))
-			RetCode = TRUE;
+		Bookmark bookmark;
+		switch (SelectBookmark(Key - KEY_RCTRL0, bookmark)) {
+			case BookmarkSelection::Selected:
+				strPathName = bookmark.Path;
+				RetCode = TRUE;
+				break;
+			case BookmarkSelection::Cancelled:
+				if (PrevSelStart != -1)
+					Select(PrevSelStart, PrevSelEnd);
+				Flags.Change(FEDITLINE_MARKINGBLOCK, WasMarkingBlock);
+				return TRUE;
+			case BookmarkSelection::Empty:
+				break;
+		}
 	} else		// Пути/имена?
 	{
 		RetCode = _MakePath1(Key, strPathName, L"", 0); // 0 - always not escaping path names
@@ -949,6 +959,7 @@ int Edit::ProcessKey(FarKey Key)
 	}
 
 	int PrevSelStart = -1, PrevSelEnd = 0;
+	const bool WasMarkingBlock = Flags.Check(FEDITLINE_MARKINGBLOCK);
 
 	if (!Flags.Check(FEDITLINE_DROPDOWNBOX) && Key == KEY_CTRLL) {
 		Flags.Swap(FEDITLINE_READONLY);
@@ -1028,7 +1039,7 @@ int Edit::ProcessKey(FarKey Key)
 	}
 
 	// Здесь - вызов функции вставки путей/файлов
-	if (ProcessInsPath(Key, PrevSelStart, PrevSelEnd)) {
+	if (ProcessInsPath(Key, PrevSelStart, PrevSelEnd, WasMarkingBlock)) {
 		Show();
 		return TRUE;
 	}

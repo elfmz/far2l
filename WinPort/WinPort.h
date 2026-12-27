@@ -158,7 +158,7 @@ template <class CHAR_T>
 {
 	const CHAR_T *chars = (const CHAR_T *)data;
 	size_t cnt = len / sizeof(CHAR_T); 
-	if (cnt && !chars[cnt]) {
+	if (cnt && !chars[cnt - 1]) {
 		cnt--;
 	}
 	return std::make_pair(chars, cnt);

@@ -42,13 +42,17 @@ enum GETDIRINFOFLAGS
 	GETDIRINFO_SCANSYMLINK     = 0x00000004,
 	GETDIRINFO_SCANSYMLINKDEF  = 0x00000008,
 	GETDIRINFO_EXTRASUMMARY    = 0x00000020,
+	GETDIRINFO_PANELBREAK      = 0x00000040, // F3: interrupt on panel input, including mouse clicks
 };
+
+enum class DirInfoMousePress { Interrupt, AwaitRelease, Ignore };
 
 struct DirInfoProgressTracker
 {
 	virtual void OnDirInfoProgress(const wchar_t *WalkedNowDir) = 0;
 	virtual bool IsDirInfoCancelled() const { return false; }
 	virtual bool AllowDirInfoUserBreak() const { return true; }
+	virtual DirInfoMousePress OnDirInfoMousePress(const MOUSE_EVENT_RECORD &) const { return DirInfoMousePress::Interrupt; }
 };
 
 struct DirInfoTypeStats

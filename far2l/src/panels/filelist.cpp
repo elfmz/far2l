@@ -35,6 +35,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <memory>
 #include "filelist.hpp"
+#include "console.hpp"
 #include "keyboard.hpp"
 #include "keys.hpp"
 #include "macroopcode.hpp"
@@ -254,6 +255,10 @@ void FileList::CorrectPosition()
 
 void FileList::SortFileList(int KeepPosition)
 {
+	if (DirSizeSortPending) {
+		DirSizeSortPending = false;
+		UpdateAutoColumnWidth();
+	}
 	if (ListData.Count() > 1) {
 		FARString strCurName;
 
@@ -1404,7 +1409,7 @@ int FileList::ProcessKey(FarKey Key)
 						if (Edit)
 							return ProcessKey(KEY_CTRLA);
 
-						CountDirSize(Info.Flags);
+						CountDirSize(Info);
 						return TRUE;
 					}
 
@@ -2796,19 +2801,15 @@ int FileList::ProcessMouse(MOUSE_EVENT_RECORD *MouseEvent)
 	return FALSE;
 }
 
-/*
-	$ 12.09.2000 SVS
-	+ Опциональное поведение для правой клавиши мыши на пустой панели
-*/
-void FileList::MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent)
+int FileList::MouseColumnOffset(int ScreenX) const
 {
-	int CurColumn = 1, ColumnsWidth, I;
-	int PanelX = MouseEvent->dwMousePosition.X - X1 - 1;
+	int Offset = 0, ColumnsWidth = 0;
+	const int PanelX = ScreenX - X1 - 1;
 	int Level = 0;
 
-	for (ColumnsWidth = I = 0; I < ViewSettings.ColumnCount; I++) {
+	for (int I = 0; I < ViewSettings.ColumnCount; I++) {
 		if (Level == ColumnsInGlobal) {
-			CurColumn++;
+			Offset += Height;
 			Level = 0;
 		}
 
@@ -2821,13 +2822,18 @@ void FileList::MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent)
 		Level++;
 	}
 
-	//	if (!CurColumn)
-	//		CurColumn=1;
-	int OldCurFile = CurFile;
-	CurFile = CurTopFile + MouseEvent->dwMousePosition.Y - Y1 - 1 - Opt.ShowColumnTitles;
+	return Offset;
+}
 
-	if (CurColumn > 1)
-		CurFile+= (CurColumn - 1) * Height;
+/*
+	$ 12.09.2000 SVS
+	+ Опциональное поведение для правой клавиши мыши на пустой панели
+*/
+void FileList::MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent)
+{
+	const int OldCurFile = CurFile;
+	const int Offset = MouseColumnOffset(MouseEvent->dwMousePosition.X);
+	CurFile = CurTopFile + Offset + MouseEvent->dwMousePosition.Y - Y1 - 1 - Opt.ShowColumnTitles;
 
 	CorrectPosition();
 
@@ -2836,9 +2842,9 @@ void FileList::MoveToMouse(MOUSE_EVENT_RECORD *MouseEvent)
 		Bug #17: Проверим на ПОЛНОСТЬЮ пустую колонку.
 	*/
 	if (Opt.PanelRightClickRule == 1)
-		IsEmpty = ((CurColumn - 1) * Height > ListData.Count());
+		IsEmpty = (Offset > ListData.Count());
 	else if (Opt.PanelRightClickRule == 2 && (MouseEvent->dwButtonState & RIGHTMOST_BUTTON_PRESSED)
-			&& ((CurColumn - 1) * Height > ListData.Count())) {
+			&& (Offset > ListData.Count())) {
 		CurFile = OldCurFile;
 		IsEmpty = TRUE;
 	} else
@@ -4163,10 +4169,85 @@ bool FileList::ApplyCommand()
 	return true;
 }
 
-void FileList::CountDirSize(DWORD PluginFlags)
+void FileList::CountDirSize(OpenPluginInfo &PluginInfo)
 {
+	struct ProgressTracker final : DirInfoProgressTracker
+	{
+		FileList &Panel;
+		const DirInfo &Info;
+		OpenPluginInfo &PluginInfo;
+		int ItemIndex = -1;
+		bool CompletedSizesChanged = false;
+		clock_t NextDraw = GetProcessUptimeMSec() + 150;
+
+		ProgressTracker(FileList &Panel, const DirInfo &Info, OpenPluginInfo &PluginInfo)
+			: Panel(Panel), Info(Info), PluginInfo(PluginInfo)
+		{}
+
+		bool IsCurrentItemAt(COORD Pos) const
+		{
+			const int Row = Pos.Y - Panel.Y1 - 1 - Opt.ShowColumnTitles;
+			return Panel.GetFocus() && Panel.IsVisible() && Pos.X > Panel.X1 && Pos.X < Panel.X2
+					&& Row >= 0 && Row < Panel.Height
+					&& Panel.CurTopFile + Panel.MouseColumnOffset(Pos.X) + Row == Panel.CurFile;
+		}
+
+		DirInfoMousePress OnDirInfoMousePress(const MOUSE_EVENT_RECORD &Mouse) const override
+		{
+			const DWORD Modifiers = SHIFT_PRESSED | LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED
+					| LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED;
+			if (Mouse.dwButtonState != FROM_LEFT_1ST_BUTTON_PRESSED || Mouse.dwEventFlags
+					|| (Mouse.dwControlKeyState & Modifiers) || !IsCurrentItemAt(Mouse.dwMousePosition)
+					|| CtrlObject->Macro.GetIndex(KEY_MSLCLICK, CtrlObject->Macro.GetMode()) >= 0)
+				return DirInfoMousePress::Interrupt;
+
+			// Keep the initial press queued so a drag can be dispatched from its starting item.
+			INPUT_RECORD Pending[2];
+			DWORD Count = 0;
+			if (!WINPORT(PeekConsoleInput)(Console.GetInputHandle(), Pending, 2, &Count))
+				return DirInfoMousePress::Interrupt;
+			if (Count < 2)
+				return DirInfoMousePress::AwaitRelease;
+			if (Pending[1].EventType != MOUSE_EVENT)
+				return DirInfoMousePress::Interrupt;
+
+			const auto &Release = Pending[1].Event.MouseEvent;
+			if (Release.dwButtonState || Release.dwEventFlags || !IsCurrentItemAt(Release.dwMousePosition))
+				return DirInfoMousePress::Interrupt;
+			return DirInfoMousePress::Ignore;
+		}
+
+		void Draw()
+		{
+			const clock_t Now = GetProcessUptimeMSec();
+			if (Now >= NextDraw) {
+				if (CompletedSizesChanged && Panel.IsVisible() && !Panel.Locked() && Panel.Height > 0) {
+					Panel.ShowList(FALSE, 0, PluginInfo);
+					CompletedSizesChanged = false;
+				}
+				if (ItemIndex >= 0)
+					Panel.ShowDirSizeProgress(ItemIndex, Info);
+				NextDraw = Now + 100;
+			}
+		}
+
+		void OnDirInfoProgress(const wchar_t *) override { Draw(); }
+	};
+
 	DirInfo di;
+	ProgressTracker Tracker(*this, di, PluginInfo);
 	DWORD SelDirCount = 0;
+	const auto CountSize = [&](int Index, const wchar_t *Name) {
+		if (PanelMode == PLUGIN_PANEL && !(PluginInfo.Flags & OPIF_REALNAMES))
+			return di.FromPlugin(hPlugin, ListData[Index]->strName) != 0;
+
+		Tracker.ItemIndex = Index;
+		const int Result = di.FromFS(Name, GETDIRINFO_PANELBREAK | GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF,
+				nullptr, &Tracker);
+		if (Result == -1)
+			DirSizeSortPending = true;
+		return Result == 1;
+	};
 
 	/*
 		$ 09.11.2000 OT
@@ -4204,14 +4285,12 @@ void FileList::CountDirSize(DWORD PluginFlags)
 	// Рефреш текущему времени для фильтра перед началом операции
 	Filter->UpdateCurrentTime();
 
-	for (auto &Item : ListData) {
+	for (int Index = 0; Index < ListData.Count(); ++Index) {
+		auto *Item = ListData[Index];
 		if (Item->Selected && (Item->FileAttr & FILE_ATTRIBUTE_DIRECTORY)) {
 			SelDirCount++;
 
-			if ((PanelMode == PLUGIN_PANEL && !(PluginFlags & OPIF_REALNAMES)
-						&& di.FromPlugin(hPlugin, Item->strName))
-					|| ((PanelMode != PLUGIN_PANEL || (PluginFlags & OPIF_REALNAMES))
-							&& di.FromFS(Item->strName, GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF) == 1)) { // Filter was here but wasnt used due to missing GETDIRINFO_USEFILTER
+			if (CountSize(Index, Item->strName)) {
 				SelFileSize-= Item->FileSize;
 				SelFileSize+= di.FileSize;
 				Item->FileSize = di.FileSize;
@@ -4220,6 +4299,9 @@ void FileList::CountDirSize(DWORD PluginFlags)
 				LargestFilSize = std::max(di.FileSize, LargestFilSize);
 				LargestFilSizeL = std::max(di.FileSize, LargestFilSizeL);
 				LargestFilPhysSize = std::max(di.PhysicalSize, LargestFilPhysSize);
+				Tracker.ItemIndex = -1;
+				Tracker.CompletedSizesChanged = true;
+				Tracker.Draw();
 			} else
 				break;
 		}
@@ -4227,22 +4309,24 @@ void FileList::CountDirSize(DWORD PluginFlags)
 
 	if (!SelDirCount) {
 		ASSERT(CurFile < ListData.Count());
-		if ((PanelMode == PLUGIN_PANEL && !(PluginFlags & OPIF_REALNAMES)
-					&& di.FromPlugin(hPlugin, ListData[CurFile]->strName))
-				|| ((PanelMode != PLUGIN_PANEL || (PluginFlags & OPIF_REALNAMES))
-						&& di.FromFS(TestParentFolderName(ListData[CurFile]->strName) ? L"." : ListData[CurFile]->strName,
-									GETDIRINFO_DONTREDRAWFRAME | GETDIRINFO_SCANSYMLINKDEF) == 1)) { // Filter was here but wasnt used due to missing GETDIRINFO_USEFILTER
-			ListData[CurFile]->FileSize = di.FileSize;
-			ListData[CurFile]->PhysicalSize = di.PhysicalSize;
-			ListData[CurFile]->ShowFolderSize = 1;
+		auto &Item = *ListData[CurFile];
+		if (CountSize(CurFile, TestParentFolderName(Item.strName) ? L"." : Item.strName.CPtr())) {
+			Item.FileSize = di.FileSize;
+			Item.PhysicalSize = di.PhysicalSize;
+			Item.ShowFolderSize = 1;
 			LargestFilSize = std::max(di.FileSize, LargestFilSize);
 			LargestFilSizeL = std::max(di.FileSize, LargestFilSizeL);
 			LargestFilPhysSize = std::max(di.PhysicalSize, LargestFilPhysSize);
 		}
 	}
 
-	UpdateAutoColumnWidth( );
-	SortFileList(TRUE);
+	// A press can still be queued when the last folder finishes, even after a successful scan.
+	if (WINPORT(WaitConsoleInput)(nullptr, 0))
+		DirSizeSortPending = true;
+	if (!DirSizeSortPending) {
+		UpdateAutoColumnWidth();
+		SortFileList(TRUE);
+	}
 	ShowFileList(TRUE);
 	CtrlObject->Cp()->Redraw();
 	CreateChangeNotification(FALSE);	// initially here was TRUE, but size is actually NOT recalculated recursively on deep change, so changing this to FALSE should not break anything, however give MUCH better performance due to inotify is slow on multiple directories

@@ -5,6 +5,8 @@
 $ #ADB Plugin#
  Browse and manage files on Android devices over ADB.
 
+ The plugin works if it detects the #adb# command line tool on your system.
+
    ~Device list~@DeviceList@
    ~File operations~@FileOps@
    ~Shell commands~@ShellCommands@

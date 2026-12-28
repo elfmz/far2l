@@ -237,6 +237,12 @@ check, and uses dictionaries from the system's #Enchant 2# library.
    Enchant official site: ~https://rrthomas.github.io/enchant~@https://rrthomas.github.io/enchant@
    Enchant in repositories: ~https://repology.org/project/enchant/versions~@https://repology.org/project/enchant/versions@
 
+  FarColorer also accepts common technical terms and far2l names from a
+bundled word list. To add your own terms, create #plugins/colorer/spelling-words.txt#
+in the active far2l profile. Use UTF-8 with one word per line. Lines starting
+with a hash sign are comments. Enchant handles capitalization. Restart far2l
+to apply changes.
+
   Open #Spell checking# from the editor's #F11# plugin commands menu.
 
   #1 Correct word under cursor#

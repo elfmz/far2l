@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cwctype>
 #include <dlfcn.h>
+#include <fstream>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unordered_map>
 
@@ -208,6 +210,7 @@ struct SpellChecker::Enchant
   EnchantBroker* (*init)() = nullptr;
   void (*freeBroker)(EnchantBroker*) = nullptr;
   EnchantDict* (*requestDict)(EnchantBroker*, const char*) = nullptr;
+  void (*addToSession)(EnchantDict*, const char*, ssize_t) = nullptr;
   void (*listDicts)(EnchantBroker*, DictDescribe, void*) = nullptr;
   void (*freeDict)(EnchantBroker*, EnchantDict*) = nullptr;
   int (*checkWord)(EnchantDict*, const char*, ssize_t) = nullptr;
@@ -248,6 +251,7 @@ struct SpellChecker::Enchant
     init = nullptr;
     freeBroker = nullptr;
     requestDict = nullptr;
+    addToSession = nullptr;
     listDicts = nullptr;
     freeDict = nullptr;
     checkWord = nullptr;
@@ -264,6 +268,7 @@ struct SpellChecker::Enchant
     if (loadSymbol(library, init, "enchant_broker_init") &&
         loadSymbol(library, freeBroker, "enchant_broker_free") &&
         loadSymbol(library, requestDict, "enchant_broker_request_dict") &&
+        loadSymbol(library, addToSession, "enchant_dict_add_to_session") &&
         loadSymbol(library, listDicts, "enchant_broker_list_dicts") &&
         loadSymbol(library, freeDict, "enchant_broker_free_dict") &&
         loadSymbol(library, checkWord, "enchant_dict_check") &&
@@ -300,7 +305,27 @@ struct SpellChecker::Enchant
   }
 };
 
-SpellChecker::SpellChecker() = default;
+SpellChecker::SpellChecker(const char* bundledWordsPath, const std::string& userWordsPath)
+{
+  for (const char* path : {bundledWordsPath, userWordsPath.c_str()}) {
+    struct stat entry {};
+    if (stat(path, &entry) != 0 || !S_ISREG(entry.st_mode)) {
+      continue;
+    }
+    std::ifstream file(path);
+    bool firstLine = true;
+    for (std::string word; std::getline(file, word); firstLine = false) {
+      if (firstLine && word.compare(0, 3, "\xef\xbb\xbf") == 0) {
+        word.erase(0, 3);
+      }
+      StrTrim(word, " \t\r");
+      if (!word.empty() && word.front() != '#') {
+        sessionWords.push_back(std::move(word));
+      }
+    }
+  }
+}
+
 SpellChecker::~SpellChecker() = default;
 
 std::vector<std::string> SpellChecker::dictionaryTags(const std::string& language)
@@ -345,12 +370,18 @@ SpellChecker::Status SpellChecker::prepare(std::string_view newLanguage, bool re
       }
       enchant = std::move(backend);
     }
+    // A combined Enchant dictionary can apply one language's exclusions to the others.
     for (const auto& tag : dictionaryTags(*language)) {
       if (auto* dict = enchant->requestDict(enchant->broker, tag.c_str())) {
         enchant->dictionaries.push_back(dict);
       }
       else {
         unavailable.push_back(tag);
+      }
+    }
+    if (!enchant->dictionaries.empty()) {
+      for (const auto& word : sessionWords) {
+        enchant->addToSession(enchant->dictionaries.front(), word.c_str(), word.size());
       }
     }
   }

@@ -10,6 +10,8 @@ append = ''
 if 'Clipboard::PasteForAppend()' in clipboard:
     append = section('far2l/src/clipboard.cpp', 'std::optional<std::wstring> Clipboard::PasteForAppend()', '\n}') + '\n}'
     append = append.replace('Clipboard::', '')
+macro = section('far2l/src/macro/macro.cpp', '// Add "S" into Clipboard', 'VMStack.Push(TVar((int64_t)Ret))')
+grab = section('far2l/src/console/grabber.cpp', 'FilterGrabbedText(grabbed_text);', 'void Grabber::DisplayObject()')
 methods = ''
 for start, end in [('Copy', 'Block2Text'), ('VCopy', 'VBlock2Text')]:
     match = re.search(r'(bool|void) Editor::' + start + r'\(int Append\)', editor)
@@ -30,6 +32,7 @@ std::wstring copied;
 int closed=0,errors=0;
 struct Clipboard {
     bool Open(){return fault!=OPEN;}
+    bool CopyWithHtml(const wchar_t*,const wchar_t*) { std::abort(); }
     bool Copy(const std::wstring &s,bool vertical=false){
         if(fault==WRITE)return false;
         copied=s;assert(vertical==(s==L"column"));return true;
@@ -85,6 +88,18 @@ struct Editor:Controls {
         return FALSE;
     }
 };
+bool macroAppend() {
+    struct {const wchar_t *s(){return L"new";}} Val;
+    BOOL Ret;
+''' + macro + r'''
+        return Ret;
+    }
+}
+void FilterGrabbedText(std::wstring&) {}
+void grabAppend() {
+    bool append=true;
+    std::wstring grabbed_text=L"new", grabbed_html;
+''' + grab + r'''
 int main(){
     for(auto f:{OPEN,WRITE,CLOSE,OK}){
         fault=f;
@@ -127,6 +142,22 @@ int main(){
     available=false;
     append.Copy(TRUE);
     assert(copied==L"stream");
+
+    available=true;
+    fault=READ;
+    copied.clear();
+    closed=0;
+    assert(!macroAppend());
+    grabAppend();
+    assert(copied.empty() && closed==2);
+    fault=OK;
+    assert(macroAppend() && copied==L"oldnew");
+    grabAppend();
+    assert(copied==L"old\nnew");
+    available=false;
+    assert(macroAppend() && copied==L"new");
+    grabAppend();
+    assert(copied==L"new");
 
     Editor ed;ed.Flags.locked=true;ed.ProcessKey(KEY_CTRLX);assert(!ed.erased);
     ed.Flags.locked=false;fault=OPEN;ed.ProcessKey(KEY_CTRLD);assert(ed.erased);

@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 import runpy
 import sys
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -187,6 +188,42 @@ class PythonClipboard(unittest.TestCase):
                 self.assertEqual(self.target.read_bytes(), expected)
                 self.assertEqual(list(self.right.iterdir()), [self.target])
                 self.assertFalse(self.clip.open)
+
+    @unittest.skipUnless(sys.platform in ('linux', 'darwin'), 'requires an exclusive rename')
+    def test_without_hard_links(self):
+        publish = self.get.CopyFiles.__globals__['_publish_new']
+        with patch('os.link', side_effect=OSError(errno.ENOTSUP, 'no links')):
+            self.get.OpenPlugin(0, 0)
+            self.assertEqual(self.target.read_bytes(), self.content)
+            with self.assertRaises(FileExistsError):
+                publish(self.source, self.target)
+            self.assertEqual(self.source.read_bytes(), self.content)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'uses macOS access control lists')
+    def test_acl_survives_replacement(self):
+        self.target.write_bytes(b'prior')
+        subprocess.run(['chmod', '+a', 'everyone deny execute', self.target], check=True)
+
+        def acl():
+            return subprocess.check_output(['ls', '-le', self.target]).splitlines()[1:]
+
+        prior = acl()
+        self.assertTrue(prior)
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual(acl(), prior)
+
+    def test_metadata_failure_and_next_file(self):
+        self.target.write_bytes(b'prior')
+        later = self.left / 'later'
+        later.write_bytes(b'second')
+        files = ('file://' + str(self.source) + '\nfile://' + str(later)).encode()
+        def denied(*args):
+            raise PermissionError(errno.EPERM, 'cannot preserve ACL')
+        with patch.dict(self.get.CopyFiles.__globals__, _copy_access_acl=denied):
+            self.get.CopyFiles(files)
+        self.assertEqual(self.target.read_bytes(), b'prior')
+        self.assertEqual((self.right / 'later').read_bytes(), b'second')
 
     def test_commit_failure(self):
         for fault in ('link', 'replace', 'fsync'):

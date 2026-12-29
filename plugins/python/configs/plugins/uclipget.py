@@ -1,7 +1,10 @@
+import ctypes
+import errno
 import logging
 import os
 import shutil
 import stat
+import sys
 import tempfile
 
 import far2lc
@@ -12,6 +15,54 @@ log = logging.getLogger(__name__)
 
 def _version(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _publish_new(path, target):
+    try:
+        os.link(path, target)
+        return
+    except OSError as error:
+        if error.errno not in (errno.ENOTSUP, errno.EPERM, errno.ENOSYS):
+            raise
+
+    # FAT and exFAT have no hard links. Use a no-replace rename where available.
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(path), os.fsencode(target)
+    if sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
+        rc = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+    elif sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
+        rc = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError(errno.ENOTSUP, 'Exclusive rename unavailable')
+    if rc:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _copy_access_acl(target, path):
+    if sys.platform == 'darwin':
+        libc = ctypes.CDLL(None, use_errno=True)
+        # COPYFILE_ACL | COPYFILE_NOFOLLOW, without copying data or timestamps.
+        if libc.copyfile(os.fsencode(target), os.fsencode(path), None, 1 | (1 << 18) | (1 << 19)):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+    elif sys.platform.startswith('linux'):
+        key = 'system.posix_acl_access'
+        try:
+            acl = os.getxattr(target, key, follow_symlinks=False)
+        except OSError as error:
+            if error.errno == errno.ENOTSUP:
+                return
+            if error.errno != errno.ENODATA:
+                raise
+            # The parent directory may have supplied a default ACL.
+            try:
+                os.removexattr(path, key)
+            except OSError as removal:
+                if removal.errno != errno.ENODATA:
+                    raise
+        else:
+            os.setxattr(path, key, acl)
 
 
 def _copy_file(source, destination):
@@ -47,13 +98,14 @@ def _copy_file(source, destination):
                 if (staged.st_uid, staged.st_gid) != (prior.st_uid, prior.st_gid):
                     os.fchown(writer.fileno(), prior.st_uid, prior.st_gid)
                 os.fchmod(writer.fileno(), prior.st_mode & 0o777)
+                _copy_access_acl(target, path)
             os.fsync(writer.fileno())
 
         if _version(os.stat(source)) != _version(original) or os.path.realpath(destination) != target:
             raise OSError('Path changed during copy')
         if prior is None:
             # Publication must fail if another writer created this name.
-            os.link(path, target)
+            _publish_new(path, target)
         else:
             if _version(os.lstat(target)) != _version(prior):
                 raise OSError('Destination changed during copy')
@@ -70,7 +122,12 @@ class Plugin(PluginBase):
             if not uri.startswith('file:///'):
                 continue
             source = uri[len('file://'):].rstrip('\r')
-            _copy_file(source, os.path.join(pwd, os.path.basename(source)))
+            try:
+                _copy_file(source, os.path.join(pwd, os.path.basename(source)))
+            except (OSError, ValueError) as error:
+                # Do not fall back to truncating in place if the directory or
+                # ownership rules prevent a safe replacement. Try the next file.
+                log.error('Clipboard copy failed (%s)', type(error).__name__)
 
     def OpenPlugin(self, OpenFrom, Item):
         winport = self.ffi.cast("struct WINPORTDECL *", far2lc.WINPORT())

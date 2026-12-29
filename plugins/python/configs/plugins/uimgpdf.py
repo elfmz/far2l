@@ -211,7 +211,7 @@ class Plugin(PluginBase):
                 elif Param2 == self.ffic.KEY_ESC:
                     pass
                 elif Param2 == self.ffic.KEY_PGUP:
-                    pageno = self.pageno
+                    pageno = abs(self.pageno)
                     if pageno > 1:
                         pageno -= 1
                     else:
@@ -220,7 +220,7 @@ class Plugin(PluginBase):
                     log.debug(f'pgup pageno:{self.pageno}')
                     return 1
                 elif Param2 == self.ffic.KEY_PGDN:
-                    pageno = self.pageno+1
+                    pageno = abs(self.pageno) + 1
                     if pageno > doc.PageCount():
                         pageno = 1
                     self.pageno = -pageno

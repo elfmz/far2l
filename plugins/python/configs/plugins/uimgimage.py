@@ -88,7 +88,7 @@ class Plugin(PluginBase):
     def OpenFilePlugin(parent, info, ffi, ffic, Name, Data, DataSize, OpMode):
         if Name:
             name = ffi.string(ffi.cast("wchar_t *", Name))
-            Plugin(parent, info, ffi, ffic)._show_file(name)
+            return bool(Plugin(parent, info, ffi, ffic)._show_file(name))
         return False
 
     def _show_file(self, name):
@@ -96,11 +96,11 @@ class Plugin(PluginBase):
             return
         try:
             img = Image.open(name)
-        except (OSError, ValueError):
+        except Exception:  # Pillow also raises decoder-specific errors, e.g. DecompressionBombError
             log.debug("Unsupported image format")
             return
         try:
-            self.View(name, img)
+            return self.View(name, img)
         except Exception:
             log.exception("Image viewer failed")
         finally:
@@ -140,7 +140,10 @@ class Plugin(PluginBase):
 
         WINPORT_IMAGE_ID = self.ffi.new('char[]', b"uimage")
 
+        displayed = False
+
         def ShowImage():
+            nonlocal displayed
             rc = winport.SetConsoleImage(
                 self.ffi.NULL,
                 WINPORT_IMAGE_ID,
@@ -150,6 +153,7 @@ class Plugin(PluginBase):
                 canvas_h,
                 rgb_img_buf
             )
+            displayed = displayed or bool(rc)
 
         def DialogProc(hDlg, Msg, Param1, Param2):
             if Msg == self.ffic.DN_ENTERIDLE:
@@ -233,4 +237,4 @@ class Plugin(PluginBase):
             finally:
                 self.info.DialogFree(dlg.hDlg)
             if res != 999:
-                break
+                return displayed

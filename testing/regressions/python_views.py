@@ -78,8 +78,19 @@ def verify(home):
         manager.plugins = [mod, NS(Plugin=NS(OpenFilePlugin=other))]
         manager.OpenFilePlugin('unsupported', None, 0, 0)
         assert other.call_count == 1 and not mgr.handle_exception.called, mod.__name__
-    manager.plugins = [img]
+    other = Mock(return_value=object())
+    manager.plugins = [img, NS(Plugin=NS(OpenFilePlugin=other))]
+    image.open.side_effect = RuntimeError('oversized image')
+    manager.OpenFilePlugin('oversized', None, 0, 0)
+    assert other.call_count == 1 and not mgr.handle_exception.called
     image.open.side_effect = None
+    other.reset_mock()
+    panels = dict(manager.openplugins)
+    with patch.object(img.Plugin, 'View', return_value=True):
+        assert manager.OpenFilePlugin('supported', None, 0, 0) == -2
+    assert not other.called and manager.openplugins == panels
+    image.open.return_value.close.reset_mock()
+    manager.plugins = [img]
     opened = image.open.return_value
     with patch.object(img.Plugin, 'View', fail):
         manager.OpenPlugin(1, 0)
@@ -129,6 +140,24 @@ def verify(home):
     assert [c.args[1:] for c in pdf.Plugin.PageToImage.call_args_list] == [(320, 192, 0), (480, 192, 0)]
     assert port.SetConsoleImage.call_count == port.DeleteConsoleImage.call_count == 2
     assert manager.info.DialogFree.call_count == 3 and doc.close.call_count == 2
+    # Deliver a page key before the replacement dialog gets its first idle event.
+    for i, key in enumerate(('KEY_LEFT', 'KEY_UP', 'KEY_RIGHT', 'KEY_DOWN', 'KEY_ENTER',
+                             'KEY_ESC', 'KEY_PGUP', 'KEY_PGDN'), 1):
+        setattr(ffic, key, i)
+    doc.PageCount.return_value = 3
+    for key, expected in ((ffic.KEY_PGDN, 1), (ffic.KEY_PGUP, 2)):
+        callbacks.clear()
+        pdf.Plugin.PageToImage.reset_mock()
+
+        def run_with_key(handle):
+            if len(callbacks) == 2:
+                callbacks[-1](handle, ffic.DN_KEY, 0, key)
+            return run(handle)
+
+        manager.info.DialogRun = run_with_key
+        manager.OpenPlugin(1, 0)
+        pages = [c.args[-1] for c in pdf.Plugin.PageToImage.call_args_list]
+        assert pages == [0, expected], pages
     config = configparser.ConfigParser()
     config.read(plugins / 'plugins.ini')
     assert all(name in config['plugins'] for name in ('uimgimage', 'uimgpdf'))

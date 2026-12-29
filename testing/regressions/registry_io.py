@@ -21,6 +21,8 @@ part=r'''
 #define WINPORT_REG_DIV_VALUE "/v-"
 #undef ABORT
 #define ABORT() abort()
+static std::string registry;
+static std::string GetRegistrySubroot(const char*) { return registry; }
 struct WinPortHandleReg{std::string dir;};
 template<class T> struct AutoWinPortHandle {
     T *ptr;
@@ -34,7 +36,9 @@ void StrWide2MB(const std::wstring &s,std::string& out, bool){out.assign(s.begin
 '''
 end=r'''
 int main(int argc,char **argv){
-    WinPortHandleReg key{argv[1]};
+    registry = argv[1];
+    WinPortHandleReg key{registry+"/key"};
+    assert(mkdir(key.dir.c_str(),0700)==0);
     auto value=[&](DWORD n) {
         return WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,REG_DWORD,(const BYTE*)&n,sizeof(n));
     };
@@ -59,7 +63,14 @@ int main(int argc,char **argv){
     assert(setrlimit(RLIMIT_FSIZE,&saved)==0);
 
     assert(openError!=ERROR_SUCCESS && writeError!=ERROR_SUCCESS && contents()==wanted);
+#if defined(__APPLE__)
+    // Check an access control entry that cannot be represented by mode bits.
+    assert(system("chmod +a 'everyone deny execute' key/v-setting") == 0);
+#endif
     assert(value(16)==ERROR_SUCCESS && contents()=="setting\nDWORD\n10\n");
+#if defined(__APPLE__)
+    assert(system("ls -le key/v-setting | grep -q 'everyone deny execute'") == 0);
+#endif
     struct stat s{};
     assert(stat(file.c_str(), &s)==0 && (s.st_mode & 0777)==0640);
     const auto linked=key.dir+"/storage";

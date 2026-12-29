@@ -737,7 +737,10 @@ extern "C" {
 		if (!approved.CaptureRegularFile(path, current))
 			return ERROR_ACCESS_DENIED;
 
-		StagedFile stage(path, approved);
+		// Do not leave a hidden directory inside a key if the process exits
+		// during a save. Linked values can reside on a different filesystem.
+		const bool linked = path != wph->dir + WINPORT_REG_DIV_VALUE + name;
+		StagedFile stage(path, approved, linked ? std::string() : GetRegistrySubroot(""));
 		if (!stage) return ERROR_WRITE_FAULT;
 		std::ofstream os(stage.Path());
 		if (!os) return ERROR_WRITE_FAULT;
@@ -747,18 +750,8 @@ extern "C" {
 		os.close();
 		if (!os)
 			return ERROR_WRITE_FAULT;
-		if (approved.exists) {
-			struct stat staged{};
-			if (stat(stage.Path().c_str(), &staged) != 0)
-				return ERROR_WRITE_FAULT;
-			if ((current.st_uid != staged.st_uid || current.st_gid != staged.st_gid)
-					&& chown(stage.Path().c_str(), current.st_uid, current.st_gid) != 0)
-				return ERROR_WRITE_FAULT;
-			if (chmod(stage.Path().c_str(), approved.permissions) != 0)
-				return ERROR_WRITE_FAULT;
-		}
 		if (!stage.Publish())
-			return ERROR_WRITE_FAULT;
+			return errno == EACCES || errno == EPERM ? ERROR_ACCESS_DENIED : ERROR_WRITE_FAULT;
 		return ERROR_SUCCESS;
 	}
 

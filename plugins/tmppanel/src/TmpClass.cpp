@@ -6,6 +6,12 @@ Temporary panel plugin class implementation
 */
 
 #include "TmpPanel.hpp"
+#include <ScopeHelpers.h>
+#include <StagedFile.h>
+#include <WideMB.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <vector>
 
 TmpPanel::TmpPanel(const wchar_t* pHostFile)
 {
@@ -679,43 +685,67 @@ void TmpPanel::ProcessSaveListKey()
 	}
 }
 
+static bool WriteListFile(std::string path, const PluginPanelItem *items, int count)
+{
+	ApprovedDestination approved;
+	struct stat target{};
+	if (!approved.CaptureRegularFile(path, target))
+		return false;
+
+	StagedFile stage(path, approved);
+	if (!stage)
+		return false;
+	FDScope out(stage.Path().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (!out.Valid())
+		return false;
+
+	std::string block("\xEF\xBB\xBF");
+	std::vector<char> encoded;
+	for (int i = 0; i < count; ++i) {
+		const wchar_t *name = items[i].FindData.lpwszFileName;
+		encoded.resize(4 * wcslen(name) + 1);
+		const int len = PWZ_to_PZ(name, encoded.data(), static_cast<int>(encoded.size()));
+		if (len <= 0) {
+			errno = EILSEQ;
+			return false;
+		}
+		block.append(encoded.data(), len - 1); // The conversion includes a terminating NUL.
+		block+= '\n';
+		if (block.size() >= 65536 || i == count - 1) {
+			if (WriteAll(out, block.data(), block.size()) != block.size())
+				return false;
+			block.clear();
+		}
+	}
+
+	if (approved.exists) {
+		struct stat staged{};
+		if (fstat(out, &staged) != 0)
+			return false;
+		if ((target.st_uid != staged.st_uid || target.st_gid != staged.st_gid)
+				&& fchown(out, target.st_uid, target.st_gid) != 0)
+			return false;
+		if (fchmod(out, approved.permissions) != 0)
+			return false;
+	}
+	if (fsync(out) != 0 || close(out.Detach()) != 0)
+		return false;
+	return stage.Publish();
+}
+
 void TmpPanel::SaveListFile(const wchar_t *Path)
 {
 	IfOptCommonPanel();
-
 	if (!TmpItemsNumber)
 		return;
 
-	StrBuf FullPath;
-	GetFullPath(Path, FullPath);
-
-	HANDLE hFile = CreateFile(FullPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (hFile == INVALID_HANDLE_VALUE) {
-		const wchar_t *Items[] = {GetMsg(MError)};
-		Info.Message(Info.ModuleNumber, FMSG_WARNING | FMSG_ERRORTYPE | FMSG_MB_OK, NULL, Items, 1, 0);
-		return;
+	StrBuf full_path;
+	GetFullPath(Path, full_path);
+	if (!WriteListFile(Wide2MB(full_path.Ptr()), TmpPanelItem, TmpItemsNumber)) {
+		SetLastError(errno ? errno : EIO);
+		const wchar_t *items[] = {GetMsg(MError)};
+		Info.Message(Info.ModuleNumber, FMSG_WARNING | FMSG_ERRORTYPE | FMSG_MB_OK, NULL, items, 1, 0);
 	}
-
-	DWORD BytesWritten;
-
-	static const char bom_utf8[] = {'\xEF', '\xBB', '\xBF'};
-	WriteFile(hFile, &bom_utf8, sizeof(bom_utf8), &BytesWritten, NULL);
-
-	int i = 0;
-	do {
-		static const char *LF = "\n";
-		const wchar_t *FName = TmpPanelItem[i].FindData.lpwszFileName;
-
-	    size_t Size = 4 * wcslen(FName) + 1;
-	    LPSTR FNameA = new char[Size];
-	    PWZ_to_PZ(FName, FNameA, Size);
-
-		WriteFile(hFile, FNameA, sizeof(char) * strlen(FNameA), &BytesWritten, NULL);
-		WriteFile(hFile, LF, sizeof(char) * strlen(LF), &BytesWritten, NULL);
-
-	    delete[] FNameA;
-	} while (++i < TmpItemsNumber);
-	CloseHandle(hFile);
 }
 
 void TmpPanel::SwitchToPanel(int NewPanelIndex)

@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <chrono>
 #include <exception>
 #include <sys/ioctl.h>
 
@@ -112,8 +113,6 @@ TTYBackend::~TTYBackend()
 	}
 
 	OnConsoleExit();
-
-	_exiting = true;
 
 	if (_reader_trd) {
 		if (os_call_ssize(write, _kickass[1], (const void*)&_kickass, (size_t)1) == -1) {
@@ -297,6 +296,7 @@ void TTYBackend::ReaderThread()
 		} else {
 			DetachNotifyPipe();
 		}
+		auto retry_at = std::chrono::steady_clock::now();
 		while (!_exiting) {
 			if (_stp_stdin.Valid() && _stp_stdout.Valid()) {
 				if (_stp_cont) {
@@ -315,10 +315,10 @@ void TTYBackend::ReaderThread()
 					SetupAttachedTTY();
 					break;
 				}
-				if (!_exiting) {
-					// Socket setup can fail immediately. Pace retries while detached.
-					usleep(500000);
-				}
+				// Pace repeated failures. The first retry can start immediately.
+				std::unique_lock<std::mutex> lock(_async_mutex);
+				_async_cond.wait_until(lock, retry_at, [this] { return _exiting; });
+				retry_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
 			}
 		}
 	}

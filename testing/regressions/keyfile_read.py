@@ -1,0 +1,97 @@
+from native_test import check
+
+check('Key file read errors and snapshot consistency', r'''
+#include <algorithm>
+#include <cassert>
+#include <climits>
+#include <iostream>
+#include <fstream>
+#include <filesystem>
+#include <unistd.h>
+#include <fcntl.h>
+#include "KeyFileHelper.h"
+#include "ScopeHelpers.h"
+#include "utils.h"
+#include "os_call.hpp"
+
+static int sleeps, reads, errors;
+static bool failRead, retry, rewrite;
+// Model a filesystem reporting subsecond changes even on coarse test volumes.
+static int metadataMode;
+static void stamp(struct stat *st){
+    if (!metadataMode) return;
+    st->st_mtim = {1700000000, reads && metadataMode==1 ? 800000000L : 100000000L};
+    st->st_ctim = {1700000000, reads && metadataMode==2 ? 800000000L : 100000000L};
+    st->st_atim = {1700000000, reads ? 800000000L : 100000000L};
+}
+int test_fstat(int fd,struct stat *st){
+    int rc=::fstat(fd,st);
+    if(!rc)stamp(st);
+    return rc;
+}
+int test_stat(const char *path,struct stat *st){
+    int rc=::stat(path,st);
+    if(!rc)stamp(st);
+    return rc;
+}
+int test_sleep(unsigned){++sleeps;return 0;}
+ssize_t test_read(int f,void *b,size_t n){
+    ++reads;
+    if(failRead){errno=EIO;return -1;}
+    if(rewrite && reads==1){
+        const auto count=::read(f,b,n-3);
+        assert(count>0);
+        std::ofstream("settings.ini")<<"[Display]\nTitle=other\n";
+        return count;
+    }
+    if(retry && reads==1){errno=EINTR;return -1;}
+    if(retry && reads==2){
+        std::ofstream("next.ini")<<"[Display]\nTitle=fresh\n";
+        assert(!rename("next.ini","settings.ini"));
+    }
+    return ::read(f,b,n);
+}
+#define usleep test_sleep
+#define read test_read
+#define fstat(fd,st) test_fstat(fd,st)
+#define stat(path,st) test_stat(path,st)
+#include "utils/src/KeyFileHelper.cpp"
+#undef stat
+#undef fstat
+#include "utils/src/ScopeHelpers.cpp"
+#include "utils/src/StrPrintf.cpp"
+#include "utils/src/WideMB.cpp"
+#include "utils/src/IntStrConv.cpp"
+#include "utils/src/FcntlHelpers.cpp"
+#include "utils/src/utils.cpp"
+void Panic(const char*, ...) noexcept {std::abort();}
+#undef read
+#undef usleep
+static void expect(bool ok,const char* condition) {
+    if(!ok){++errors;std::cerr<<"FAILED "<<condition<<std::endl;}
+}
+int main(int argc, char **argv){
+    assert(!chdir(argv[1]));
+    assert(!mkdir(".editorconfig",0700));
+    KeyFileReadHelper dir(".editorconfig");
+    expect(!dir.IsLoaded() && !reads && !sleeps,"directory is not a settings file");
+    std::ofstream("settings.ini")<<"[Display]\nTitle=value\n";
+    failRead=true;reads=sleeps=0;
+    KeyFileReadHelper bad("settings.ini");
+    expect(!bad.IsLoaded() && reads==1 && sleeps==0,"persistent read error is not retried");
+    failRead=false;retry=true;reads=sleeps=0;
+    KeyFileHelper w("settings.ini");w.DisableAutoSave();
+    retry=false;
+    assert(w.GetString("Display","Title")=="fresh" && reads==3);
+    // Change the title in place between short reads, keeping size and mtime seconds.
+    for (metadataMode=1;metadataMode<=3;++metadataMode){
+        std::ofstream("settings.ini")<<"[Display]\nTitle=fresh\n";
+        reads=sleeps=0;
+        rewrite=metadataMode!=3;
+        KeyFileReadHelper snapshot("settings.ini");
+        expect(snapshot.GetString("Display","Title")== (rewrite ? "other" : "fresh"),"mixed INI generation");
+        expect(sleeps==(rewrite ? 1 : 0),"retry only writes, not access time changes");
+    }
+    assert(!errors);
+}
+''')

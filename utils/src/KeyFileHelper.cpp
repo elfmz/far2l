@@ -1,4 +1,5 @@
 #include "KeyFileHelper.h"
+#include "FileVersion.h"
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -428,34 +429,38 @@ static inline mode_t MakeFileMode(struct stat &filestat)
 static bool LoadKeyFileContent(const std::string &filename, struct stat &filestat, std::string &content)
 {
 	for (size_t load_attempts = 0;; ++load_attempts) {
-		if (stat(filename.c_str(), &filestat) == -1) {
-			return false;
-		}
-
-		FDScope fd(filename.c_str(), O_RDONLY | O_CLOEXEC);
+		// Inspect the opened file, not a path that may change before open().
+		// O_NONBLOCK also keeps a misplaced FIFO from waiting for a writer.
+		FDScope fd(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 		if (!fd.Valid()) {
-			fprintf(stderr, "%s: error=%d opening '%s'\n", __FUNCTION__, errno, filename.c_str());
+			if (errno != ENOENT)
+				fprintf(stderr, "%s: error=%d opening '%s'\n", __FUNCTION__, errno, filename.c_str());
 			return false;
 		}
 
+		if (fstat(fd, &filestat) == -1)
+			return false;
+		if (!S_ISREG(filestat.st_mode)) {
+			errno = EINVAL;
+			return false;
+		}
+
+		if (filestat.st_size < 0 || uintmax_t(filestat.st_size) > content.max_size()) {
+			errno = EFBIG;
+			return false;
+		}
 		content.resize(filestat.st_size);
+		const size_t read_size = ReadAll(fd, content.data(), content.size());
+		struct stat current{};
+		if (stat(filename.c_str(), &current) == -1)
+			return false;
 
-		if (filestat.st_size == 0) {
-			break;
+		// A short read of an unchanged file is an I/O failure, not a competing writer.
+		if (SameFileVersion(filestat, current)) {
+			return read_size == content.size();
 		}
 
-		ssize_t r = ReadAll(fd, &content[0], content.size());
-		if (r == (ssize_t)filestat.st_size) {
-			struct stat s2 {};
-			if (stat(filename.c_str(), &s2) == -1
-				|| (filestat.st_mtime == s2.st_mtime
-					&& filestat.st_ino == s2.st_ino
-					&& filestat.st_size == s2.st_size)) {
-				break;
-			}
-		}
-
-		if (load_attempts > 1000) {
+		if (load_attempts >= 3) {
 			fprintf(stderr, "KeyFileHelper: too many attempts to load '%s'\n", filename.c_str());
 			return false;
 		}
@@ -464,8 +469,6 @@ static bool LoadKeyFileContent(const std::string &filename, struct stat &filesta
 		// usleep random time to effectively avoid long waits on mutual conflicts
 		usleep(10000 + 1000 * (rand() % 100));
 	}
-
-	return true;
 }
 
 template <class ValuesProviderT>

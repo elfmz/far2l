@@ -21,7 +21,18 @@ check('Viewer and editor position cache', r'''
 #include "os_call.hpp"
 
 static int errors;
+static bool failOnce;
+static int syncFile(int fd) {
+    if (failOnce) {
+        failOnce = false;
+        errno = EIO;
+        return -1;
+    }
+    return fsync(fd);
+}
+#define fsync syncFile
 #include "utils/src/KeyFileHelper.cpp"
+#undef fsync
 #include "utils/src/ScopeHelpers.cpp"
 #include "utils/src/StrPrintf.cpp"
 #include "utils/src/WideMB.cpp"
@@ -52,6 +63,13 @@ void checkPositions(FilePositionCacheKind kind){
     }
     expect(KeyFileReadHelper("pos.ini").GetString("other","Par")=="ABCDEF","disabled cache must not overwrite newer file on exit");
     enabled=true;
+    {
+        FilePositionCache retry(kind);
+        retry.ResetPosition(L"other");
+        failOnce=true;
+    }
+    expect(!failOnce && !KeyFileReadHelper("pos.ini").HasSection("other"),
+           "enabled cache retries one failed save at shutdown");
     for(int count:{3,-20,INT_MAX}){
         Opt.MaxPositionCache=count;
         {

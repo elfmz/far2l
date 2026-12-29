@@ -44,11 +44,16 @@ FilePositionCache::FilePositionCache(FilePositionCacheKind kind)
 	_kind(kind), _kf_path(InMyConfig((kind == FPCK_VIEWER) ? "history/viewer.pos" : "history/editor.pos"))
 {}
 
+static bool SavePositionEnabled(FilePositionCacheKind kind)
+{
+	return (kind == FPCK_VIEWER && Opt.ViOpt.SavePos) || (kind == FPCK_EDITOR && Opt.EdOpt.SavePos);
+}
+
 FilePositionCache::~FilePositionCache()
 {
 	CheckForSave();
 	// A disabled session cache must not publish its old snapshot at shutdown.
-	if (_kfh)
+	if (_kfh && !SavePositionEnabled(_kind))
 		_kfh->DisableAutoSave();
 }
 
@@ -78,8 +83,7 @@ void FilePositionCache::CheckForSave()
 	// If save is disabled then keep _kfh - it will serve as in memory
 	// storage for our instance lifetime or until user will enable saving.
 
-	if (_kfh
-			&& ((_kind == FPCK_VIEWER && Opt.ViOpt.SavePos) || (_kind == FPCK_EDITOR && Opt.EdOpt.SavePos))) {
+	if (_kfh && SavePositionEnabled(_kind)) {
 		if (_kfh->Save()) {
 			_kfh.reset();
 		}

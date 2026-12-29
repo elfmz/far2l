@@ -3531,22 +3531,17 @@ void FileList::CompareDir()
 
 			if ((Opt.PanelCaseSensitiveCompareSelect && !StrCmp(PtrTempName1, PtrTempName2))
 					|| (!Opt.PanelCaseSensitiveCompareSelect && !StrCmpI(PtrTempName1, PtrTempName2))) {
-				if (CompareFatTime) {
-					WORD DosDate, DosTime, AnotherDosDate, AnotherDosTime;
-					WINPORT(FileTimeToDosDateTime)(&Item->WriteTime, &DosDate, &DosTime);
-					WINPORT(FileTimeToDosDateTime)(&AnotherItem->WriteTime, &AnotherDosDate, &AnotherDosTime);
-					DWORD FullDosTime, AnotherFullDosTime;
-					FullDosTime = ((DWORD)DosDate << 16) + DosTime;
-					AnotherFullDosTime = ((DWORD)AnotherDosDate << 16) + AnotherDosTime;
-					int D = FullDosTime - AnotherFullDosTime;
-
-					if (D >= -1 && D <= 1)
-						Cmp = 0;
-					else
-						Cmp = (FullDosTime < AnotherFullDosTime) ? -1 : 1;
+				WORD DosDate, DosTime, AnotherDosDate, AnotherDosTime;
+				if (CompareFatTime
+						&& WINPORT(FileTimeToDosDateTime)(&Item->WriteTime, &DosDate, &DosTime)
+						&& WINPORT(FileTimeToDosDateTime)(&AnotherItem->WriteTime, &AnotherDosDate, &AnotherDosTime)) {
+					const DWORD FullDosTime = ((DWORD)DosDate << 16) + DosTime;
+					const DWORD AnotherFullDosTime = ((DWORD)AnotherDosDate << 16) + AnotherDosTime;
+					const int64_t D = int64_t(FullDosTime) - AnotherFullDosTime;
+					if (D < -1 || D > 1)
+						Cmp = D < 0 ? -1 : 1;
 				} else {
-					int64_t RetCompare = FileTimeDifference(&Item->WriteTime, &AnotherItem->WriteTime);
-					Cmp = !RetCompare ? 0 : (RetCompare > 0 ? 1 : -1);
+					Cmp = WINPORT(CompareFileTime)(&Item->WriteTime, &AnotherItem->WriteTime);
 				}
 
 				if (!Cmp && (Item->FileSize != AnotherItem->FileSize))

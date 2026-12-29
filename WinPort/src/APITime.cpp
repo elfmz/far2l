@@ -1,4 +1,5 @@
 #include <time.h>
+#include <limits>
 #include <errno.h>
 #include "WinCompat.h"
 #include "WinPort.h"
@@ -133,49 +134,24 @@ WINPORT_DECL(SystemTimeToFileTime, BOOL, (const SYSTEMTIME *lpSystemTime, LPFILE
 		year = lpSystemTime->wYear;
 	}
 	cleaps = (3 * (year / 100) + 3) / 4;   /* nr of "century leap years"*/
-	day =  (36525 * year) / 100 - cleaps + /* year * dayperyr, corrected */
+	day =  (36525LL * year) / 100 - cleaps + /* year * dayperyr, corrected */
 		(1959 * month) / 64 +         /* months * daypermonth */
 		lpSystemTime->wDay -          /* day of the month */
 		584817 ;                      /* zero that on 1601-01-01 */
 	/* done */
 
-	LARGE_INTEGER liTime;
-	liTime.QuadPart = (((((LONGLONG) day * HOURSPERDAY +
-		lpSystemTime->wHour) * MINSPERHOUR +
-		lpSystemTime->wMinute) * SECSPERMIN +
-		lpSystemTime->wSecond ) * 1000 +
-		lpSystemTime->wMilliseconds ) * TICKSPERMSEC;
+	// FILETIME is unsigned. Evaluate the calendar in milliseconds first,
+	// then check that the final conversion to 100 ns ticks fits.
+	const uint64_t millis = (((uint64_t(day) * HOURSPERDAY + lpSystemTime->wHour)
+			* MINSPERHOUR + lpSystemTime->wMinute)
+			* SECSPERMIN + lpSystemTime->wSecond) * 1000 + lpSystemTime->wMilliseconds;
+	if (millis > std::numeric_limits<uint64_t>::max() / TICKSPERMSEC)
+		return FALSE;
 
-	lpFileTime->dwHighDateTime = liTime.HighPart;
-	lpFileTime->dwLowDateTime = liTime.LowPart;
+	const uint64_t ticks = millis * TICKSPERMSEC;
+	lpFileTime->dwHighDateTime = DWORD(ticks >> 32);
+	lpFileTime->dwLowDateTime = DWORD(ticks);
 	return TRUE;
-	/*
-	struct tm tm = {0};
-	tm.tm_sec = lpSystemTime->wSecond;
-	tm.tm_min = lpSystemTime->wMinute;
-	tm.tm_hour = lpSystemTime->wHour;
-	tm.tm_mday = lpSystemTime->wDay;
-	tm.tm_mon = lpSystemTime->wMonth - 1;
-	tm.tm_year = lpSystemTime->wYear - 1900;
-	//ignored tm.tm_wday
-	//ignored tm.tm_yday
-	time_t t = mktime(&tm);
-
-	//adjust and add milliseconds:
-	//time_t - number of seconds elapsed since 00:00 hours, Jan 1, 1970 UTC
-	//LPFILETIME - number of 100-nanosecond intervals since January 1, 1601 (UTC).
-	// - difference is 11,643,609,600 seconds
-
-	ULARGE_INTEGER li;
-	li.QuadPart = t;
-	li.QuadPart+= SECS_1601_TO_1970;
-	li.QuadPart*= 1000;
-	li.QuadPart+= lpSystemTime->wMilliseconds;
-	li.QuadPart*= 10000;
-	lpFileTime->dwLowDateTime = li.LowPart;
-	lpFileTime->dwHighDateTime = li.HighPart;
-
-	return TRUE;*/
 }
 
 static int LocalMinusUTC()
@@ -339,21 +315,14 @@ WINPORT_DECL(FileTimeToSystemTime, BOOL, (const FILETIME *lpFileTime, LPSYSTEMTI
 
 WINPORT_DECL(FileTimeToDosDateTime, BOOL, (const FILETIME *ft, LPWORD fatdate, LPWORD fattime))
 {
-	if (UNLIKELY(!fatdate || !fattime))
-	{
+	SYSTEMTIME st{};
+	if (!ft || !fatdate || !fattime || !WINPORT(FileTimeToSystemTime)(ft, &st)
+			|| st.wYear < 1980 || st.wYear > 2107) {
 		WINPORT(SetLastError)(ERROR_INVALID_PARAMETER);
 		return FALSE;
 	}
-	uint64_t xtm = ft->dwHighDateTime;
-	xtm<<= 32;
-	xtm|= ft->dwLowDateTime;
-	time_t unixtime = xtm / TICKSPERSEC - SECS_1601_TO_1970;
-	struct tm *tm = gmtime( &unixtime );
-	if (fattime)
-		*fattime = (tm->tm_hour << 11) + (tm->tm_min << 5) + (tm->tm_sec / 2);
-	if (fatdate)
-		*fatdate = ((tm->tm_year - 80) << 9) + ((tm->tm_mon + 1) << 5)
-			+ tm->tm_mday;
+	*fattime = WORD((st.wHour << 11) | (st.wMinute << 5) | (st.wSecond / 2));
+	*fatdate = WORD(((st.wYear - 1980) << 9) | (st.wMonth << 5) | st.wDay);
 	return TRUE;
 }
 

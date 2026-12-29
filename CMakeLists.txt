@@ -203,9 +203,13 @@ endif()
 
 include_directories(utils/include)
 
+enable_testing()
 add_subdirectory (WinPort)
 add_subdirectory (utils)
 add_subdirectory (far2l)
+# Exercise the packaged binary even when the interactive test controller is disabled.
+add_test(NAME far2l_version COMMAND far2l --version)
+set_tests_properties(far2l_version PROPERTIES PASS_REGULAR_EXPRESSION "FAR2L Version: [0-9]")
 add_subdirectory (themes)
 
 if (NOT ${USEWX})

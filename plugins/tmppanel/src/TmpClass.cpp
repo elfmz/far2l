@@ -5,6 +5,7 @@ Temporary panel plugin class implementation
 
 */
 
+#include <climits>
 #include "TmpPanel.hpp"
 
 TmpPanel::TmpPanel(const wchar_t* pHostFile)
@@ -149,32 +150,42 @@ int TmpPanel::PutDirectoryContents(const wchar_t *Path)
 		Opt.SelectedCopyContents = !Info.Message(Info.ModuleNumber, FMSG_MB_YESNO, L"Config", MsgItems,
 				ARRAYSIZE(MsgItems), 0);
 	}
-	if (Opt.SelectedCopyContents) {
-		FAR_FIND_DATA *DirItems;
+	if (!Opt.SelectedCopyContents)
+		return TRUE;
 
-		int DirItemsNumber;
-		if (!Info.GetDirList(Path, &DirItems, &DirItemsNumber)) {
-			FreePanelItems(TmpPanelItem, TmpItemsNumber);
-			TmpItemsNumber = 0;
-			return FALSE;
+	FAR_FIND_DATA *entries = nullptr;
+	int count = 0;
+	if (!Info.GetDirList(Path, &entries, &count))
+		return FALSE;
+
+	// Own the SDK listing until every name has been copied. Keep the existing
+	// panel (including earlier selections) intact if the append cannot finish.
+	int copied = 0;
+	if (count > 0 && count <= INT_MAX - TmpItemsNumber
+			&& size_t(TmpItemsNumber + count) <= SIZE_MAX / sizeof(*TmpPanelItem)) {
+		auto *items = static_cast<PluginPanelItem *>(realloc(TmpPanelItem,
+				sizeof(*TmpPanelItem) * (TmpItemsNumber + count)));
+		if (items) {
+			TmpPanelItem = items;
+			for (; copied < count; ++copied) {
+				auto &item = items[TmpItemsNumber + copied];
+				item = {};
+				item.UserData = TmpItemsNumber + copied;
+				item.FindData = entries[copied];
+				const wchar_t *name = entries[copied].lpwszFileName;
+				item.FindData.lpwszFileName = name ? wcsdup(name) : nullptr;
+				if (!item.FindData.lpwszFileName)
+					break;
+			}
 		}
-		struct PluginPanelItem *NewPanelItem = (struct PluginPanelItem *)realloc(TmpPanelItem,
-				sizeof(*TmpPanelItem) * (TmpItemsNumber + DirItemsNumber));
-		if (NewPanelItem == NULL)
-			return FALSE;
-		TmpPanelItem = NewPanelItem;
-		memset(&TmpPanelItem[TmpItemsNumber], 0, sizeof(*TmpPanelItem) * DirItemsNumber);
-
-		for (int i = 0; i < DirItemsNumber; i++) {
-			struct PluginPanelItem *CurPanelItem = &TmpPanelItem[TmpItemsNumber];
-			CurPanelItem->UserData = TmpItemsNumber;
-			TmpItemsNumber++;
-
-			CurPanelItem->FindData = DirItems[i];
-			CurPanelItem->FindData.lpwszFileName = wcsdup(DirItems[i].lpwszFileName);
-		}
-		Info.FreeDirList(DirItems, DirItemsNumber);
 	}
+	Info.FreeDirList(entries, count);
+	if (copied != count) {
+		while (copied > 0)
+			free((void *)TmpPanelItem[TmpItemsNumber + --copied].FindData.lpwszFileName);
+		return FALSE;
+	}
+	TmpItemsNumber+= count;
 	return TRUE;
 }
 
@@ -229,6 +240,11 @@ void TmpPanel::CommitPutFiles(HANDLE hRestoreScreen, int Success)
 {
 	if (Success)
 		RemoveDups();
+	// Even a partially completed batch may have moved the array.
+	if (StartupOptCommonPanel) {
+		CommonPanels[PanelIndex].Items = TmpPanelItem;
+		CommonPanels[PanelIndex].ItemsNumber = TmpItemsNumber;
+	}
 	Info.RestoreScreen(hRestoreScreen);
 }
 

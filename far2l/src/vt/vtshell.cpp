@@ -1110,8 +1110,11 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 	void StartIOReaders()
 	{
 		std::lock_guard<std::mutex> lock(_inout_control_mutex);
+		if (!_input_reader.Start(_console_handle)) {
+			_output_reader.Deactivate();
+			return;
+		}
 		_output_reader.Start(_fd_out);
-		_input_reader.Start(_console_handle);
 	}
 
 	void StopIOReaders()

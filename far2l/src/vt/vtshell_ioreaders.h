@@ -27,7 +27,7 @@ public:
 	virtual ~WithThread();
 
 protected:
-	volatile bool  _started;
+	std::atomic<bool> _started;
 
 	bool Start();
 	void Join();
@@ -52,6 +52,7 @@ public:
 	virtual ~VTOutputReader();
 	void Start(int fd_out = -1);
 	void Stop();
+	void Deactivate();
 	inline bool IsDeactivated() const { return _deactivated; }
 	void KickAss();
 
@@ -83,7 +84,7 @@ public:
 	};
 
 	VTInputReader(IProcessor *processor);
-	void Start(HANDLE con_hnd);
+	bool Start(HANDLE con_hnd);
 	void Stop();
 	void InjectInput(const char *str, size_t len);
 

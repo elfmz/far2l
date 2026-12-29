@@ -21,7 +21,8 @@ bool WithThread::Start()
 {
 	ASSERT(!_started);
 	_started = true;
-	if (pthread_create(&_thread, NULL, sThreadProc, this)) {
+	if (int error = pthread_create(&_thread, NULL, sThreadProc, this)) {
+		errno = error;
 		perror("VT: pthread_create");
 		_started = false;
 		return false;
@@ -74,12 +75,14 @@ void VTOutputReader::Start(int fd_out)
 		if (pipe_cloexec(_pipe)==-1) {
 			perror("VTOutputReader: pipe_cloexec 1");
 			_pipe[0] = _pipe[1] = -1;
+			Deactivate();
 			return;
 		}
 	}
 
 	if (!WithThread::Start()) {
-		perror("VTOutputReader::Start");
+		CheckedCloseFDPair(_pipe);
+		Deactivate();
 	}
 }
 
@@ -166,10 +169,15 @@ void *VTOutputReader::ThreadProc()
 			return NULL; //stop thread requested
 	}
 
-	//thread stopped due to output deactivated
+	Deactivate();
+	return NULL;
+}
+
+void VTOutputReader::Deactivate()
+{
+	// A reader that never started must wake the same waiter as EOF.
 	InterThreadLockAndWake itlw;
 	_deactivated = true;
-	return NULL;
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -178,13 +186,14 @@ VTInputReader::VTInputReader(IProcessor *processor) : _stop(false), _processor(p
 {
 }
 
-void VTInputReader::Start(HANDLE con_hnd)
+bool VTInputReader::Start(HANDLE con_hnd)
 {
 	if (!_started) {
 		_con_hnd = con_hnd;
 		_stop = false;
-		WithThread::Start();
+		return WithThread::Start();
 	}
+	return true;
 }
 
 void VTInputReader::Stop()

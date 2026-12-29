@@ -10,7 +10,12 @@ using HANDLE = int;
 using UINT64 = uint64_t;
 enum {INVALID_HANDLE_VALUE = -1, ERROR_SUCCESS = 0};
 int opened = 0, closed = 0, error = 0;
-void CloseHandle(HANDLE h) { assert(h == 2 || h == 1); ++closed; }
+void CloseHandle(HANDLE h) {
+    // A failed open creates no handle. A failed query must keep handle 1 open.
+    assert(error != ENOENT);
+    assert(h == (error == EIO ? 2 : 1));
+    ++closed;
+}
 struct file {
     struct Name { const wchar_t* c_str(){return L"sample";} } _name;
     int _handle = 1;

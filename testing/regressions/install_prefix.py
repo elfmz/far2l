@@ -17,13 +17,24 @@ with tempfile.TemporaryDirectory() as temp:
     build, configured, override, stage = (tmp / name for name in ('b', 'old prefix', 'new prefix', 'stage'))
     (tmp / 'CMakeLists.txt').write_text(
         'cmake_minimum_required(VERSION 3.13)\nproject(cleanup NONE)\n'
-        f'include("{(root / "cmake/RemovePlugin.cmake").as_posix()}")\n' + '\n'.join(rules) + '\n')
+        'set(INSTALL_DIR "${CMAKE_BINARY_DIR}/install")\n'
+        f'include("{(root / "cmake/RemovePlugin.cmake").as_posix()}")\n' + '\n'.join(rules) + '\n'
+        'install(DIRECTORY "${INSTALL_DIR}/" DESTINATION lib/far2l COMPONENT base)\n')
     subprocess.run(['cmake', '-S', tmp, '-B', build, f'-DCMAKE_INSTALL_PREFIX={configured}'], check=True)
     paths = []
     for rule in rules:
         name, abi = rule.split('(')[1][:-1].split()
         paths.append(Path('lib/far2l/Plugins') / name / 'plug' / f'{name}.far-plug-{abi}')
     assert len(set(paths)) == len(paths)
+    # Simulate the output left from a previous build with all plugins enabled.
+    built = build / 'install'
+    for path in paths:
+        old = built / path.relative_to('lib/far2l')
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_bytes(b'old')
+    (built / 'keep').write_bytes(b'keep')
+    subprocess.run(['cmake', '-S', tmp, '-B', build], check=True)
+    assert not any((built / p.relative_to('lib/far2l')).exists() for p in paths)
     for prefix in (configured, override, Path(str(stage) + str(override))):
         for path in paths:
             (prefix / path).parent.mkdir(parents=True, exist_ok=True)
@@ -38,6 +49,9 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run([*install, 'system'], env=env, check=True)
     assert all(not (staged / p).exists() for p in paths)
     assert all((folder / p).read_bytes() == b'old' for folder in (configured, override) for p in paths)
+    subprocess.run(install[:-1], env=env, check=True)
+    assert not any((staged / p).exists() for p in paths)
+    assert (staged / 'lib/far2l/keep').read_bytes() == b'keep'
     assert (staged / 'keep').read_bytes() == b'keep'
     env.pop('DESTDIR')
     subprocess.run([*install, 'system'], env=env, check=True)

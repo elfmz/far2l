@@ -18,6 +18,14 @@
  **************************************************************************/
 
 #include "file.h"
+#include <ScopeHelpers.h>
+#include <FileVersion.h>
+#include <algorithm>
+#include <cstring>
+#include <fcntl.h>
+#include <cstdlib>
+#include <memory>
+#include <unistd.h>
 #include <vector>
 
 file::file()
@@ -135,64 +143,112 @@ DWORD file::save(const map<UINT64, BYTE>& upd_data)
 }
 
 
-DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data)
+DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data,
+		const ApprovedDestination* confirmation)
 {
 	assert(file_name && *file_name);
 	assert(_handle != INVALID_HANDLE_VALUE);
 
-	//assert(wcsicmp(file_name, _name.c_str()) != 0);
+	// Compare against the open file, even if its original name has changed.
+	struct stat source{}, target{};
+	const int source_fd = WINPORT(GetFileDescriptor)(_handle);
+	if (fstat(source_fd, &source) != 0)
+		return errno;
+	if (source.st_size < 0 || static_cast<UINT64>(source.st_size) != _size)
+		return EIO;
+	if (!upd_data.empty() && upd_data.rbegin()->first >= _size)
+		return ERROR_INVALID_PARAMETER;
 
-	DWORD rc = ERROR_SUCCESS;
-	/*
-	if (!CopyFileEx(_name.c_str(), file_name, progress_routine, data, nullptr, 0))
-		rc = GetLastError();
-	*/
-	LARGE_INTEGER file_size;
-	if( !GetFileSizeEx(_handle, &file_size) )
-		return GetLastError();
-	HANDLE fo = CreateFile(file_name, GENERIC_WRITE,
-						FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,	//&sa
-						FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-	if( fo == INVALID_HANDLE_VALUE )
-		return GetLastError();
-	SetFilePointer(_handle, 0, NULL, FILE_BEGIN);
-	LARGE_INTEGER copied = {0};
-	std::vector<unsigned char> buf(4096);
-	DWORD nb=0;
-	while( (rc == ERROR_SUCCESS) && (copied.QuadPart < file_size.QuadPart) ){
-		if( progress_routine && progress_routine({}, copied, {}, {}, 0, 0, nullptr, nullptr, data) == PROGRESS_CANCEL ){
-			rc = ERROR_WRITE_FAULT;
-			break;
-		}
-		if( ReadFile(_handle, buf.data(), buf.size(), &nb, NULL) )
-		{
-			if( WriteFile(fo, buf.data(), nb, &nb, NULL) )
-				copied.QuadPart += nb;
-			else
-				rc = GetLastError();
-		}
-		else
-			rc = GetLastError();
-	};
-	CloseHandle(fo);
-	if( rc != ERROR_SUCCESS ){
-		DeleteFile(file_name);
-		return rc;
+	std::string destination = Wide2MB(file_name);
+	if (destination.empty()) return ERROR_INVALID_NAME;
+	if (destination.front() != '/') {
+		std::unique_ptr<char, decltype(&free)> cwd(realpath(".", nullptr), &free);
+		if (!cwd) return errno;
+		destination = std::string(cwd.get()) + "/" + destination;
+	}
+	ApprovedDestination approved;
+	if (lstat(destination.c_str(), &target) == 0) {
+		if (!S_ISREG(target.st_mode) ||
+				(source.st_dev == target.st_dev && source.st_ino == target.st_ino))
+			return ERROR_INVALID_PARAMETER;
+		if (access(destination.c_str(), W_OK) != 0)
+			return errno;
+		approved = ApprovedDestination::Version(target);
+	} else if (errno != ENOENT) {
+		return errno;
 	}
 
-	file new_instance;
-	rc = new_instance.open(file_name);
-	if (rc == ERROR_SUCCESS) {
-		close();
-		_handle = new_instance._handle;
-		_size = new_instance._size;
-		_name = new_instance._name;
-		_rw_mode = new_instance._rw_mode;
-		new_instance._handle = INVALID_HANDLE_VALUE;
-		rc = save(upd_data);
+	StagedFile stage(destination, confirmation ? *confirmation : approved);
+	if (!stage) return errno;
+	FDScope out(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (!out.Valid()) return errno;
+
+	// Same-size rewrites can share a timestamp. Replay the edits on a fresh
+	// read and check the staged bytes before publishing, even if stat matches.
+	LARGE_INTEGER total{};
+	total.QuadPart = source.st_size;
+	BYTE buffer[4096], staged_bytes[sizeof(buffer)];
+	for (bool verify : {false, true}) {
+		const DWORD rc = set_position(0);
+		if (rc != ERROR_SUCCESS) return rc;
+		if (verify && lseek(out, 0, SEEK_SET) == -1) return errno;
+
+		auto edit = upd_data.begin();
+		LARGE_INTEGER done{};
+		while (done.QuadPart < source.st_size) {
+			if (progress_routine && progress_routine(total, verify ? total : done, total, done,
+					verify ? 2 : 1, 0, nullptr, nullptr, data) == PROGRESS_CANCEL)
+				return ERROR_CANCELLED;
+
+			const UINT64 offset = done.QuadPart;
+			const DWORD requested = static_cast<DWORD>(std::min<UINT64>(sizeof(buffer), _size - offset));
+			DWORD count = 0;
+			if (!ReadFile(_handle, buffer, requested, &count, nullptr)) {
+				const DWORD error = GetLastError();
+				return error ? error : EIO;
+			}
+			if (!count) return EIO;
+			while (edit != upd_data.end() && edit->first < offset + count) {
+				buffer[edit->first - offset] = edit->second;
+				++edit;
+			}
+			if (verify) {
+				if (ReadAll(out, staged_bytes, count) != count) return EIO;
+				if (std::memcmp(buffer, staged_bytes, count) != 0) return ESTALE;
+			} else if (WriteAll(out, buffer, count) != count) {
+				return errno ? errno : ERROR_WRITE_FAULT;
+			}
+			done.QuadPart += count;
+		}
 	}
 
-	return rc;
+	if (approved.exists) {
+		struct stat staged{};
+		if (fstat(out, &staged) != 0) return errno;
+		if ((target.st_uid != staged.st_uid || target.st_gid != staged.st_gid)
+				&& fchown(out, target.st_uid, target.st_gid) != 0)
+			return errno;
+		if (fchmod(out, target.st_mode & 0777) != 0) return errno;
+	}
+	if (fsync(out) != 0 || ::close(out.Detach()) != 0)
+		return errno;
+
+	// Open before publication so a failed reopen also leaves the editor and
+	// destination unchanged. The open handle follows the rename.
+	file replacement;
+	const DWORD opened = replacement.open(StrMB2Wide(stage.Path()).c_str());
+	if (opened != ERROR_SUCCESS) return opened;
+	replacement._name = file_name;
+	struct stat current{};
+	if (fstat(source_fd, &current) != 0) return errno;
+	if (!SameFileVersion(source, current)) return ESTALE;
+	if (!stage.Publish()) return errno;
+
+	_name.swap(replacement._name);
+	std::swap(_handle, replacement._handle);
+	_rw_mode = replacement._rw_mode;
+	_size = replacement._size;
+	return ERROR_SUCCESS;
 }
 
 
@@ -243,10 +299,14 @@ DWORD file::set_position(const UINT64 offset) const
 }
 
 
-bool file::file_exist(const wchar_t* file_name)
+bool file::file_exist(const wchar_t* file_name, ApprovedDestination& approved)
 {
 	assert(file_name && *file_name);
-	return GetFileAttributes(file_name) != INVALID_FILE_ATTRIBUTES;
+	struct stat target{};
+	approved = {};
+	if (lstat(Wide2MB(file_name).c_str(), &target) != 0) return false;
+	approved = ApprovedDestination::Version(target);
+	return true;
 }
 
 

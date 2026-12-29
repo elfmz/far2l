@@ -20,6 +20,7 @@
 #pragma once
 
 #include "common.h"
+#include <StagedFile.h>
 
 typedef DWORD CALLBACK LPPROGRESS_ROUTINE(LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID);
 #define PROGRESS_CANCEL 0
@@ -72,14 +73,15 @@ public:
 	DWORD save(const map<UINT64, BYTE>& upd_data);
 
 	/**
-	 * Save file with new name
+	 * Save to a different regular file, publishing edits only after a complete copy.
 	 * \param file_name new file name
 	 * \param upd_data map with updated data description (offset, byte value)
 	 * \param progress_routine pointer to progress routine function
 	 * \param data data passed to progress_routine
-	 * \return error code (ERROR_SUCCESS if no error, ERROR_REQUEST_ABORTED if operation aborted by user)
+	 * \return ERROR_SUCCESS, ERROR_CANCELLED, or a file error. On failure this file stays open.
 	 */
-	DWORD save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data);
+	DWORD save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data,
+			const ApprovedDestination* confirmation = nullptr);
 
 	/**
 	 * Check for file read only attribute
@@ -100,11 +102,11 @@ public:
 	inline UINT64 size() const			{ return _size; }
 
 	/**
-	 * Check for file existing
+	 * Capture the destination before prompting for overwrite
 	 * \param file_name checked file name
 	 * \return true if file exist
 	 */
-	static bool file_exist(const wchar_t* file_name);
+	static bool file_exist(const wchar_t* file_name, ApprovedDestination& approved);
 
 	/**
 	 * Check for file read only attribute

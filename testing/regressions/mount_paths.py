@@ -1,4 +1,4 @@
-"""Mount lookup, Linux table parsing and late capacity results without real mounts."""
+"""Test mount lookup and Linux table parsing without real mounts."""
 from native_test import ROOT, check
 
 code = (ROOT / 'far2l/src/mix/MountInfo.cpp').read_text()
@@ -24,19 +24,12 @@ check('Mount path components and malformed records', r'''
 #include <utils.h>
 #include "far2l/src/mix/MountInfo.h"
 
-// Dispatch the same worker body synchronously before or after the constructor deadline.
-static bool delayed=false;
+// Path queries never start the location menu workers.
 class Threaded {
-    static inline std::vector<Threaded*> pending;
 public:
-    virtual ~Threaded()=default;
-    virtual void* ThreadProc()=0;
-    bool StartThread(bool){
-        if(delayed)pending.push_back(this);
-        else {ThreadProc();delete this;}
-        return true;
-    }
-    static void complete(){for(auto p:pending){p->ThreadProc();delete p;} pending.clear();}
+    virtual ~Threaded() = default;
+    virtual void *ThreadProc() = 0;
+    bool StartThread(bool) { std::abort(); }
 };
 struct FDScope {
     int fd;
@@ -49,7 +42,7 @@ std::string InMyConfig(const char*,bool){return "missing";}
 struct LocationsMenuExceptions{bool Match(const char*){return false;}};
 namespace Environment {void UnescapeCLikeSequences(std::string&){}}
 struct statfs{
-    int f_blocks=12,f_bavail=4,f_bfree=7,f_bsize=1024,f_flags=0,f_type=0;
+    int f_blocks=12,f_bavail=4,f_bfree=7,f_bsize=1024,f_flags=0,f_flag=0,f_type=0;
     const char* f_fstypename="";
 };
 int statfs(const char*,struct statfs*){return 0;}

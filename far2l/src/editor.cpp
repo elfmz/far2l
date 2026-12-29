@@ -2548,7 +2548,13 @@ int Editor::ProcessKey(FarKey Key)
 				auto Sel = CurLine->GetSelection();
 				Pasting++;
 				bool OldUseInternalClipboard = Clipboard::SetUseInternalClipboardState(true);
-				ProcessKey(Key == KEY_CTRLP ? KEY_CTRLINS : KEY_SHIFTDEL);
+				if (!Copy(FALSE)) {
+					Pasting--;
+					Clipboard::SetUseInternalClipboardState(OldUseInternalClipboard);
+					return TRUE;
+				}
+				if (Key == KEY_CTRLM)
+					ProcessKey(KEY_CTRLD);
 
 				/*
 					$ 10.04.2001 SVS
@@ -2580,7 +2586,8 @@ int Editor::ProcessKey(FarKey Key)
 		case KEY_SHIFTDEL:
 		case KEY_SHIFTNUMDEL:
 		case KEY_SHIFTDECIMAL: {
-			Copy(FALSE);
+			if (!Copy(FALSE))
+				return TRUE;
 			[[fallthrough]];
 		}
 		case KEY_CTRLD: {
@@ -6176,31 +6183,27 @@ void Editor::Paste(const wchar_t *Src)
 	}
 }
 
-void Editor::Copy(int Append)
+bool Editor::Copy(int Append)
 {
-	if (VBlockStart) {
-		VCopy(Append);
-		return;
-	}
+	Clipboard clip;
+	if (!clip.Open())
+		return false;
 
 	std::wstring CopyData;
-
-	Clipboard clip;
-
-	if (!clip.Open())
-		return;
-
 	if (Append) {
 		auto cpr = clip.Paste();
 		if (cpr)
 			CopyData = *cpr;
 	}
 
-	Block2Text(CopyData);
+	const bool vertical = VBlockStart != nullptr;
+	if (vertical)
+		VBlock2Text(CopyData);
+	else
+		Block2Text(CopyData);
 
-	clip.Copy(CopyData);
-
-	clip.Close();
+	const bool copied = clip.Copy(CopyData, vertical);
+	return clip.Close() && copied;
 }
 
 void Editor::Block2Text(std::wstring &Data)
@@ -7080,27 +7083,6 @@ void Editor::DeleteVBlock()
 	}
 	AddUndoData(UNDO_END);
 	VBlockStart = nullptr;
-}
-
-void Editor::VCopy(int Append)
-{
-	std::wstring CopyData;
-
-	Clipboard clip;
-
-	if (!clip.Open())
-		return;
-
-	if (Append) {
-		auto cpr = clip.Paste();
-		if (cpr)
-			CopyData = *cpr;
-	}
-
-	VBlock2Text(CopyData);
-	clip.Copy(CopyData, true);
-
-	clip.Close();
 }
 
 void Editor::VBlock2Text(std::wstring &Data)

@@ -263,11 +263,8 @@ int WINAPI CopyToClipboard(const wchar_t *Data)
 	if (!clip.Open())
 		return FALSE;
 
-	BOOL ret = clip.Copy(Data);
-
-	clip.Close();
-
-	return ret;
+	const bool copied = clip.Copy(Data);
+	return clip.Close() && copied;
 }
 
 wchar_t *PasteFromClipboardEx(int MaxChars)

@@ -343,14 +343,21 @@ TTYFar2lClipboardBackend::SetDataThread::SetDataThread(TTYFar2lClipboardBackend 
 		_data.resize(len);
 		memcpy(_data.data(), data, len);
 	}
+}
 
-	_backend->OnClipboardOpen();
+bool TTYFar2lClipboardBackend::SetDataThread::Start()
+{
+	if (!_backend->OnClipboardOpen())
+		return false;
+
 	_pending = true;
 	if (!StartThread()) {
 		fprintf(stderr, "TTYFar2lClipboardBackend::SetDataThread: can't start thread\n");
 		_pending = false;
 		_backend->OnClipboardClose();
+		return false;
 	}
+	return true;
 }
 
 TTYFar2lClipboardBackend::SetDataThread::~SetDataThread()
@@ -383,7 +390,10 @@ void *TTYFar2lClipboardBackend::OnClipboardSetData(UINT format, void *data)
 
 	const uint32_t len = WINPORT(ClipboardSize)(data);
 	std::lock_guard<std::mutex> lock(_mtx);
-	_set_data_thread = std::make_shared<SetDataThread>(this, format, data, len);
+	set_data_thread = std::make_shared<SetDataThread>(this, format, data, len);
+	if (!set_data_thread->Start())
+		return nullptr;
+	_set_data_thread.swap(set_data_thread);
 	return data;
 }
 

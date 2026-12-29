@@ -408,9 +408,11 @@ void VTFar2lExtensios::OnInteract_ClipboardSetData(StackSerializer &stk_ser)
 		} else
 			data = nullptr;
 
-		out = WINPORT(SetClipboardData)(fmt, data) ? 1 : 0;
+		out = data && WINPORT(SetClipboardData)(fmt, data) ? 1 : 0;
 		if (out == 1) {
 			id = CalculateDataID(fmt, data, WINPORT(ClipboardSize)(data));
+		} else {
+			WINPORT(ClipboardFree)(data);
 		}
 	}
 	stk_ser.Clear();

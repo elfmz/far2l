@@ -292,8 +292,7 @@ public:
 		} else {
 			return nullptr;
 		}
-		SDL_SetClipboardText(utf8.c_str());
-		return data;
+		return SDL_SetClipboardText(utf8.c_str()) == 0 ? data : nullptr;
 	}
 
 	void *OnClipboardGetData(UINT format) override
@@ -2216,8 +2215,8 @@ void SDLConsoleBackend::CheckPutText2Clip()
 		return;
 	}
 	void *mem = ClipboardAllocFromZeroTerminatedString(_text2clip.c_str());
-	if (mem) {
-		WINPORT(SetClipboardData)(CF_UNICODETEXT, mem);
+	if (mem && !WINPORT(SetClipboardData)(CF_UNICODETEXT, mem)) {
+		WINPORT(ClipboardFree)(mem);
 	}
 	WINPORT(CloseClipboard)();
 	_text2clip.clear();

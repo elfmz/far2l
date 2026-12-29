@@ -1529,30 +1529,30 @@ int Edit::ProcessKey(FarKey Key)
 			if (my->SelStart == -1 || my->SelStart >= my->SelEnd)
 				return FALSE;
 
-			RecurseProcessKey(KEY_CTRLINS);
-			DeleteBlock();
-			Show();
-			return TRUE;
+			[[fallthrough]];
 		}
 		case KEY_CTRLINS:
 		case KEY_CTRLNUMPAD0: {
-			if (!Flags.Check(FEDITLINE_PASSWORDMODE)) {
-				if (my->SelStart == -1 || my->SelStart >= my->SelEnd) {
-					if (Mask && *Mask) {
-						std::wstring TrimmedStr(Str.CPtr(), CalcRTrimmedStrSize());
-						CopyToClipboard(TrimmedStr.c_str());
-					} else {
-						CopyToClipboard(Str.CPtr());
-					}
-				} else if (my->SelEnd <= Str.Size()) // TODO: если в начало условия добавить "Str.Size() &&", то пропадет баг "Ctrl-Ins в пустой строке очищает клипборд"
-				{
-					int Ch = Str[my->SelEnd];
-					Str[my->SelEnd] = 0;
-					CopyToClipboard(Str.CPtr() + my->SelStart);
-					Str[my->SelEnd] = Ch;
+			if (Flags.Check(FEDITLINE_PASSWORDMODE))
+				return TRUE;
+
+			if (my->SelStart == -1 || my->SelStart >= my->SelEnd) {
+				if (Mask && *Mask) {
+					std::wstring TrimmedStr(Str.CPtr(), CalcRTrimmedStrSize());
+					CopyToClipboard(TrimmedStr.c_str());
+				} else {
+					CopyToClipboard(Str.CPtr());
+				}
+			} else if (my->SelEnd <= Str.Size()) {
+				int Ch = Str[my->SelEnd];
+				Str[my->SelEnd] = 0;
+				const bool copied = CopyToClipboard(Str.CPtr() + my->SelStart);
+				Str[my->SelEnd] = Ch;
+				if (copied && Key != KEY_CTRLINS && Key != KEY_CTRLNUMPAD0) {
+					DeleteBlock();
+					Show();
 				}
 			}
-
 			return TRUE;
 		}
 		case KEY_SHIFTINS:

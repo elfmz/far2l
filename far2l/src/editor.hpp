@@ -355,7 +355,7 @@ private:
 
 	int CalcDistance(Edit *From, Edit *To, int MaxDist);
 	void Paste(const wchar_t *Src = nullptr);
-	void Copy(int Append);
+	bool Copy(int Append);
 	void DeleteBlock();
 	bool MarkBlock(bool SelVBlock, int SelStartLine, int SelStartPos, int SelWidth, int SelHeight);
 	bool UnmarkBlock();
@@ -383,7 +383,6 @@ private:
 	void BlockLeft();
 	void BlockRight();
 	void DeleteVBlock();
-	void VCopy(int Append);
 	void VPaste(const std::wstring &ClipText);
 	void VBlockShift(int Left);
 	bool IsVerticalBlockEditMode() const;

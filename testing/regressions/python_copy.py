@@ -1,0 +1,207 @@
+"""Run Python Clip SET/GET on disposable panels without loading far2lc or a desktop clipboard."""
+import errno
+import logging
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+
+URI = 'text/uri-list'
+GNOME = 'x-special/gnome-copied-files'
+
+
+class Null:
+    def __bool__(self):
+        return False
+
+
+class Clipboard:
+    """CFFI NULL is falsey but distinct from Python None."""
+    NULL = Null()
+
+    def __init__(self):
+        self.open = False
+        self.fail = ''
+        self.payload = {}
+        self.releases = 0
+        self.null_writes = 0
+
+    def cast(self, kind, value):
+        return value
+
+    def memmove(self, destination, source, size):
+        if not destination:
+            self.null_writes += 1
+            raise MemoryError()
+        destination[:size] = source
+
+    def buffer(self, data, size):
+        return memoryview(data)[:size]
+
+    def OpenClipboard(self, unused):
+        self.open = self.fail != 'open'
+        return self.open
+
+    def CloseClipboard(self):
+        self.open = False
+        return True
+
+    def RegisterClipboardFormat(self, name):
+        return name if self.open or self.fail != 'register-before-open' else 0
+
+    def ClipboardAlloc(self, size):
+        return self.NULL if self.fail == 'allocate' else bytearray(size)
+
+    def ClipboardSize(self, data):
+        return len(data) if data else 0
+
+    def ClipboardFree(self, data):
+        self.releases += 1
+
+    def SetClipboardData(self, fmt, data):
+        if self.fail == 'set':
+            return self.NULL
+        self.payload[fmt] = data
+        return data
+
+    def GetClipboardData(self, fmt):
+        return self.payload.get(fmt, self.NULL)
+
+
+class PythonClipboard(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.left, self.right = self.root/'left', self.root/'right'
+        self.left.mkdir()
+        self.right.mkdir()
+        self.name = 'заметка 1.txt'
+        self.source = self.left/self.name
+        self.target = self.right/self.name
+        self.content = b'abcd' * 70000
+        self.source.write_bytes(self.content)
+        self.clip = Clipboard()
+        modules = {'far2lc': SimpleNamespace(WINPORT=lambda: self.clip),
+                   'far2l.plugin': SimpleNamespace(PluginBase=object)}
+        with patch.dict(sys.modules, modules):
+            self.put = self.load('uclipset', self.left)
+            self.get = self.load('uclipget', self.right)
+        self.put.OpenPlugin(0, 0)
+        self.assertFalse(self.clip.open)
+
+    def load(self, name, directory):
+        plugin = runpy.run_path(str(ROOT/'plugins/python/configs/plugins'/(name + '.py')))['Plugin']()
+        item = SimpleNamespace(FindData=SimpleNamespace(lpwszFileName=self.name))
+        plugin.panel = SimpleNamespace(GetPanelDir=lambda: str(directory),
+                                       GetPanelInfo=lambda: SimpleNamespace(SelectedItemsNumber=1),
+                                       GetSelectedPanelItem=lambda index: (item, None))
+        plugin.f2s = str
+        plugin.ffi = self.clip
+        return plugin
+
+    def test_roundtrip(self):
+        uri = ('file://' + str(self.source)).encode()
+        self.assertEqual(self.clip.payload, {URI: uri, GNOME: b'copy\n' + uri})
+        self.target.write_bytes(b'old')
+        self.target.chmod(0o640)
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o640)
+        self.assertFalse(self.clip.open)
+        self.assertEqual(self.clip.releases, 0)
+
+    def test_same_file(self):
+        self.get.panel.GetPanelDir = self.put.panel.GetPanelDir
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.source.read_bytes(), self.content)
+
+    def test_alias(self):
+        self.target.hardlink_to(self.source)
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.source.read_bytes(), self.content)
+        self.assertTrue(self.target.samefile(self.source))
+
+    def test_symlink(self):
+        self.target.symlink_to(self.source)
+        self.get.OpenPlugin(0, 0)
+        self.assertTrue(self.target.is_symlink())
+        self.assertEqual(self.source.read_bytes(), self.content)
+        other = self.root/'existing'
+        other.write_bytes(b'old')
+        self.target.unlink()
+        self.target.symlink_to(other)
+        self.get.OpenPlugin(0, 0)
+        self.assertTrue(self.target.is_symlink())
+        self.assertEqual(other.read_bytes(), self.content)
+
+    def test_missing_source(self):
+        self.source.unlink()
+        self.target.write_bytes(b'prior')
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), b'prior')
+        self.target.unlink()
+        self.get.OpenPlugin(0, 0)
+        self.assertFalse(self.target.exists())
+
+    def test_interrupted_copy(self):
+        for fault in ('full', 'source', 'target', 'created'):
+            with self.subTest(fault=fault):
+                self.target.unlink(missing_ok=True)
+                self.source.write_bytes(self.content)
+                if fault != 'created':
+                    self.target.write_bytes(b'prior')
+                real_open = open
+
+                def opening(path, mode):
+                    f = real_open(path, mode)
+                    if fault == 'full' and mode in ('wb', 'xb'):
+                        original_write = f.write
+
+                        def write(data):
+                            original_write(data[:2])
+                            raise OSError(errno.ENOSPC, 'injected')
+
+                        f.write = write
+                    if mode == 'rb' and fault != 'full':
+                        original = f.read
+
+                        def read(size):
+                            chunk = original(size)
+                            if chunk and f.tell() == len(chunk):
+                                changing = self.source if fault == 'source' else self.target
+                                changing.unlink(missing_ok=True)
+                                changing.write_bytes(b'new')
+                            return chunk
+                        f.read = read
+                    return f
+
+                with patch('builtins.open', opening):
+                    self.get.OpenPlugin(0, 0)
+                expected = b'new' if fault in ('target', 'created') else b'prior'
+                self.assertEqual(self.target.read_bytes(), expected)
+                self.assertEqual(list(self.right.iterdir()), [self.target])
+                self.assertFalse(self.clip.open)
+
+    def test_commit_failure(self):
+        for fault in ('link', 'replace', 'fsync'):
+            with self.subTest(fault=fault):
+                if fault != 'link':
+                    self.target.write_bytes(b'prior')
+                with patch('os.' + fault, side_effect=OSError(errno.EIO, 'injected')):
+                    self.get.OpenPlugin(0, 0)
+                if fault == 'link':
+                    self.assertFalse(self.target.exists())
+                else:
+                    self.assertEqual(self.target.read_bytes(), b'prior')
+                    self.target.unlink()
+                self.assertEqual(list(self.right.iterdir()), [])
+
+if __name__ == '__main__':
+    logging.disable(logging.CRITICAL)
+    unittest.main()

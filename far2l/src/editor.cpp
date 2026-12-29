@@ -6191,9 +6191,12 @@ bool Editor::Copy(int Append)
 
 	std::wstring CopyData;
 	if (Append) {
-		auto cpr = clip.Paste();
-		if (cpr)
-			CopyData = *cpr;
+		auto cpr = clip.PasteForAppend();
+		if (!cpr) {
+			clip.Close();
+			return false;
+		}
+		CopyData.swap(*cpr);
 	}
 
 	const bool vertical = VBlockStart != nullptr;

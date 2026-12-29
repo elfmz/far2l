@@ -224,6 +224,16 @@ bool Clipboard::AddData(UINT FormatType, const void *Data, size_t Size)
 	return true;
 }
 
+std::optional<std::wstring> Clipboard::PasteForAppend()
+{
+	auto text = Paste();
+	// Appending to an empty clipboard is valid. Do not overwrite text that
+	// the backend advertised but failed to return.
+	if (!text && !IsFormatAvailable(CF_UNICODETEXT))
+		text.emplace();
+	return text;
+}
+
 // max - без учета символа конца строки!
 // max = -1 - there is no limit!
 std::optional<std::wstring> Clipboard::Paste(bool *IsVertical)

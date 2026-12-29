@@ -3203,13 +3203,11 @@ static bool clipFunc(const TMacroFunction *)
 			Ret = FALSE;
 
 			if (clip.Open()) {
-				std::wstring Data;
-				auto cpr = clip.Paste();
-				if (cpr)
-					Data = *cpr;
-				Data+=  Val.s();
-				Ret = clip.Copy(Data);
-				clip.Close();
+				if (auto data = clip.PasteForAppend()) {
+					*data+= Val.s();
+					Ret = clip.Copy(*data);
+				}
+				Ret = clip.Close() && Ret;
 			}
 			VMStack.Push(TVar((int64_t)Ret));	// 0!  ???
 			return Ret ? true : false;

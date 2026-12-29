@@ -5,6 +5,11 @@ from native_test import ROOT, check, section
 single = section('far2l/src/edit.cpp', '\t\tcase KEY_SHIFTNUMDEL:\n\t\tcase KEY_SHIFTDECIMAL:\n\t\tcase KEY_SHIFTDEL:', '\t\tcase KEY_SHIFTINS:')
 block = section('far2l/src/editor.cpp', '\t\tcase KEY_CTRLX:', '\t\tcase KEY_CTRLV:')
 editor = (ROOT / 'far2l/src/editor.cpp').read_text()
+clipboard = (ROOT / 'far2l/src/clipboard.cpp').read_text()
+append = ''
+if 'Clipboard::PasteForAppend()' in clipboard:
+    append = section('far2l/src/clipboard.cpp', 'std::optional<std::wstring> Clipboard::PasteForAppend()', '\n}') + '\n}'
+    append = append.replace('Clipboard::', '')
 methods = ''
 for start, end in [('Copy', 'Block2Text'), ('VCopy', 'VBlock2Text')]:
     match = re.search(r'(bool|void) Editor::' + start + r'\(int Append\)', editor)
@@ -18,7 +23,9 @@ check('Cut requires clipboard success before deleting the selection', r'''
 #include <iostream>
 enum {FALSE,TRUE,KEY_SHIFTDEL,KEY_SHIFTNUMDEL,KEY_SHIFTDECIMAL,KEY_CTRLINS,KEY_CTRLNUMPAD0,
       KEY_CTRLX,KEY_CTRLD,FEDITOR_MARKINGBLOCK,FEDITOR_MARKINGVBLOCK,FEDITOR_LOCKMODE,FEDITLINE_PASSWORDMODE};
-enum Fault {OK,OPEN,WRITE,CLOSE} fault;
+enum Fault {OK,OPEN,WRITE,CLOSE,READ} fault;
+enum { CF_UNICODETEXT };
+bool available;
 std::wstring copied;
 int closed=0,errors=0;
 struct Clipboard {
@@ -27,7 +34,12 @@ struct Clipboard {
         if(fault==WRITE)return false;
         copied=s;assert(vertical==(s==L"column"));return true;
     }
-    std::optional<std::wstring> Paste(){return {};}
+    std::optional<std::wstring> Paste(){
+        if (!available || fault == READ) return {};
+        return L"old";
+    }
+    bool IsFormatAvailable(int) { return available; }
+''' + append + r'''
     bool Close(){++closed;return fault!=CLOSE;}
 };
 #define WINAPI
@@ -35,8 +47,8 @@ using BOOL=int;
 ''' + section('far2l/src/clipboard.cpp','int WINAPI CopyToClipboard(', 'wchar_t *PasteFromClipboardEx(') + r'''
 struct Controls {
     struct FlagsType {
-        bool locked=false;
-        bool Check(int flag){return locked && flag==FEDITOR_LOCKMODE;}
+        bool locked=false, password=false;
+        bool Check(int flag){return (locked && flag==FEDITOR_LOCKMODE) || (password && flag==FEDITLINE_PASSWORDMODE);}
         void Clear(int){}
     } Flags;
     bool erased=false;
@@ -94,6 +106,28 @@ int main(){
             if(f==OK)assert(copied==(vertical?L"column":L"stream"));
         }
     }
+    fault=OK;
+    copied.clear();
+    Edit password;
+    password.Flags.password=true;
+    password.ProcessKey(KEY_CTRLINS);
+    assert(!password.erased && copied.empty());
+    password.ProcessKey(KEY_SHIFTDEL);
+    assert(password.erased && copied.empty());
+
+    Editor append;
+    available=true;
+    fault=READ;
+    closed=0;
+    append.Copy(TRUE);
+    assert(copied.empty() && closed==1);
+    fault=OK;
+    append.Copy(TRUE);
+    assert(copied==L"oldstream");
+    available=false;
+    append.Copy(TRUE);
+    assert(copied==L"stream");
+
     Editor ed;ed.Flags.locked=true;ed.ProcessKey(KEY_CTRLX);assert(!ed.erased);
     ed.Flags.locked=false;fault=OPEN;ed.ProcessKey(KEY_CTRLD);assert(ed.erased);
     std::cerr<<"Wrong deletion decisions: "<<errors<<std::endl;

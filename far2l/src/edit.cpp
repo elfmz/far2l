@@ -1533,8 +1533,15 @@ int Edit::ProcessKey(FarKey Key)
 		}
 		case KEY_CTRLINS:
 		case KEY_CTRLNUMPAD0: {
-			if (Flags.Check(FEDITLINE_PASSWORDMODE))
+			const bool cut = Key != KEY_CTRLINS && Key != KEY_CTRLNUMPAD0;
+			if (Flags.Check(FEDITLINE_PASSWORDMODE)) {
+				// Password fields never copy, but Cut still removes the selection.
+				if (cut) {
+					DeleteBlock();
+					Show();
+				}
 				return TRUE;
+			}
 
 			if (my->SelStart == -1 || my->SelStart >= my->SelEnd) {
 				if (Mask && *Mask) {
@@ -1548,7 +1555,7 @@ int Edit::ProcessKey(FarKey Key)
 				Str[my->SelEnd] = 0;
 				const bool copied = CopyToClipboard(Str.CPtr() + my->SelStart);
 				Str[my->SelEnd] = Ch;
-				if (copied && Key != KEY_CTRLINS && Key != KEY_CTRLNUMPAD0) {
+				if (copied && cut) {
 					DeleteBlock();
 					Show();
 				}

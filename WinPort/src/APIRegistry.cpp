@@ -739,8 +739,12 @@ extern "C" {
 
 		// Do not leave a hidden directory inside a key if the process exits
 		// during a save. Linked values can reside on a different filesystem.
-		const bool linked = path != wph->dir + WINPORT_REG_DIV_VALUE + name;
-		StagedFile stage(path, approved, linked ? std::string() : GetRegistrySubroot(""));
+		std::string parent = GetRegistrySubroot("");
+		struct stat root{};
+		if (approved.exists && (path != wph->dir + WINPORT_REG_DIV_VALUE + name
+				|| stat(parent.c_str(), &root) != 0 || root.st_dev != current.st_dev))
+			parent.clear();
+		StagedFile stage(path, approved, parent);
 		if (!stage) return ERROR_WRITE_FAULT;
 		std::ofstream os(stage.Path());
 		if (!os) return ERROR_WRITE_FAULT;
@@ -750,7 +754,8 @@ extern "C" {
 		os.close();
 		if (!os)
 			return ERROR_WRITE_FAULT;
-		if (!stage.Publish())
+		// Create new values in the key directory so they inherit its default ACL.
+		if (!stage.Publish(true))
 			return errno == EACCES || errno == EPERM ? ERROR_ACCESS_DENIED : ERROR_WRITE_FAULT;
 		return ERROR_SUCCESS;
 	}

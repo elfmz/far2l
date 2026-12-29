@@ -59,6 +59,7 @@ check('ImageViewer isolates quick-view errors and never polls an unstarted proce
 enum {COMMAND_TIMEOUT_BEFORE_MESSAGE=300, COMMAND_TIMEOUT_CHECK_CANCEL=100};
 std::string StrPrintfV(const char*,va_list){return {};}
 void PurgeAccumulatedInputEvents(){}
+enum class ImageOpResult { OK, FAILED, CANCELLED };
 struct ToolExec {
     bool start=true;
     int delay=0, error=0, polls=0, dialogs=0, killed=0;
@@ -70,23 +71,22 @@ struct ToolExec {
     int ExecError(){++polls;return error;}
     void ErrorDialog(const char*,int){++dialogs;}
     bool ProgressDialog(const std::string&,const std::string&,const char*,const std::string&){++dialogs;return false;}
-    bool Run(const std::string&,const std::string&,const char*,const char*,...);
-    bool run(){return Run("sample","64","missing","test");}
+    ImageOpResult Run(const std::string&,const std::string&,const char*,const char*,...);
+    ImageOpResult run(){return Run("sample","64","missing","test");}
 };
-''' + section('plugins/ImageViewer/src/ToolExec.cpp','bool FN_PRINTF_ARGS(5) ToolExec::Run(', 'void *ToolExec::ThreadProc(') + r'''
+''' + section('plugins/ImageViewer/src/ToolExec.cpp','ImageOpResult FN_PRINTF_ARGS(5) ToolExec::Run(', 'void *ToolExec::ThreadProc(') + r'''
 int main(){
     ToolExec missing; missing.error=ENOENT;
-    assert(!missing.run());
+    assert(missing.run() == ImageOpResult::FAILED && !missing.dialogs);
     ToolExec rejected; rejected.start=false;
-    const bool success=rejected.run();
-    assert(!missing.dialogs && !rejected.polls && !success);
+    assert(rejected.run() == ImageOpResult::FAILED && !rejected.dialogs && !rejected.polls);
     ToolExec delayed; delayed.delay=1; delayed.error=ENOENT;
-    assert(!delayed.run() && delayed.dialogs==0);
+    assert(delayed.run() == ImageOpResult::FAILED && delayed.dialogs==0);
     ToolExec cancelled; cancelled.delay=1; cancelled.changed=true;
-    assert(!cancelled.run() && cancelled.killed==1);
+    assert(cancelled.run() == ImageOpResult::CANCELLED && cancelled.killed==1);
     ToolExec full; full.error=ENOENT; full._cancel=nullptr;
-    assert(!full.run() && full.dialogs==1);
-    ToolExec ok; assert(ok.run() && !ok.dialogs);
+    assert(full.run() == ImageOpResult::FAILED && full.dialogs==1);
+    ToolExec ok; assert(ok.run() == ImageOpResult::OK && !ok.dialogs);
 }
 ''')
 
@@ -106,5 +106,41 @@ int main() {
     assert(waits == 0);
     { ExecAsync active; active._started = true; }
     assert(waits == 1);
+}
+''')
+
+check('Pipe and fork failures preserve errno before a child starts', r'''
+#include <cassert>
+#include <cerrno>
+#include <cstdio>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <sys/types.h>
+struct FDPairScope { int fd[2] = {-1,-1}; };
+int pipes;
+int pipe_cloexec(int*) {
+    if (++pipes == 2) { errno = EMFILE; return -1; }
+    return 0;
+}
+void MakeFDNonCloexec(int) {}
+pid_t failFork() { errno = EAGAIN; return -1; }
+#define fork failFork
+struct ExecAsync {
+    std::mutex _mtx;
+    std::string _program;
+    std::vector<std::string> _args{"sample"};
+    int _exec_error = 0;
+    void *ThreadProc();
+};
+''' + section('utils/src/ExecAsync.cpp', 'void *ExecAsync::ThreadProc()', 'if (!pid)') + r'''
+    std::abort();
+}
+int main() {
+    ExecAsync runner;
+    runner.ThreadProc();
+    assert(runner._exec_error == EMFILE);
+    runner.ThreadProc();
+    assert(runner._exec_error == EAGAIN);
 }
 ''')

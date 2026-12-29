@@ -1,4 +1,5 @@
 #include "ToolExec.h"
+#include "ImageView.h"
 #include "Common.h"
 #include "Settings.h"
 #include <unordered_set>
@@ -128,18 +129,21 @@ VOID ToolExec::sCallback(VOID *Context)
 	}
 }
 
-bool FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string &size_str, const char *pkg, const char *info_fmt, ...)
+ImageOpResult FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string &size_str, const char *pkg, const char *info_fmt, ...)
 {
-	if (!Start()) return false;
+	if (!Start())
+		return ImageOpResult::FAILED;
 	if (_cancel) {
 		// Quick View runs on the background worker and must not open dialogs.
 		while (!Wait(COMMAND_TIMEOUT_CHECK_CANCEL)) {
 			if (*_cancel) {
 				KillAndWait();
-				return false;
+				return ImageOpResult::CANCELLED;
 			}
 		}
-		return !*_cancel && ExecError() == 0;
+		if (*_cancel)
+			return ImageOpResult::CANCELLED;
+		return ExecError() ? ImageOpResult::FAILED : ImageOpResult::OK;
 	}
 
 	if (!Wait(COMMAND_TIMEOUT_BEFORE_MESSAGE)) {
@@ -157,14 +161,14 @@ bool FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string 
 		// purge injected escape that could remain or anything else user could press
 		PurgeAccumulatedInputEvents();
 		if (user_cancelled) {
-			return false;
+			return ImageOpResult::CANCELLED;
 		}
 	}
 	if (const int error = ExecError()) {
 		ErrorDialog(pkg, error);
-		return false;
+		return ImageOpResult::FAILED;
 	}
-	return true;
+	return ImageOpResult::OK;
 }
 
 void *ToolExec::ThreadProc()

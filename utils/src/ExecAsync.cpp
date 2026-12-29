@@ -165,6 +165,9 @@ void *ExecAsync::ThreadProc()
 {
 	FDPairScope in, out, err, xer;
 	if (pipe_cloexec(in.fd) == -1 || pipe_cloexec(out.fd) == -1 || pipe_cloexec(err.fd) == -1 || pipe_cloexec(xer.fd) == -1) {
+		const int error = errno;
+		std::lock_guard<std::mutex> lock(_mtx);
+		_exec_error = error;
 		return nullptr;
 	}
 
@@ -195,6 +198,9 @@ void *ExecAsync::ThreadProc()
 
 	pid_t pid = fork();
 	if (pid == (pid_t)-1) {
+		const int error = errno;
+		std::lock_guard<std::mutex> lock(_mtx);
+		_exec_error = error;
 		return nullptr;
 	}
 

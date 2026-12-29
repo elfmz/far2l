@@ -47,8 +47,9 @@ ImageOpResult ImageView::PrepareImage()
 	ffprobe.AddArguments("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
 		"-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", "--",  _render_file);
 
-	if (!ffprobe.Run(_render_file, _file_size_str, "ffmpeg", "Obtaining video frames count...")) {
-		return ImageOpResult::CANCELLED;
+	if (const auto result = ffprobe.Run(_render_file, _file_size_str, "ffmpeg", "Obtaining video frames count...");
+			result != ImageOpResult::OK) {
+		return result;
 	}
 	const auto &frames_count = ffprobe.FetchStdout();
 
@@ -71,9 +72,10 @@ ImageOpResult ImageView::PrepareImage()
 	ffmpeg.DontCare();
 	ffmpeg.AddArguments("ffmpeg", "-i", _render_file,
 		"-vf", StrPrintf("select='not(mod(n,%d))',scale=200:-1,tile=3x2", frames_interval), _tmp_file);
-	if (!ffmpeg.Run(_render_file, _file_size_str, "ffmpeg",
-			"Obtaining 6 video frames of %d for preview...", frames_count_i)) {
-		return ImageOpResult::CANCELLED;
+	if (const auto result = ffmpeg.Run(_render_file, _file_size_str, "ffmpeg",
+			"Obtaining 6 video frames of %d for preview...", frames_count_i);
+			result != ImageOpResult::OK) {
+		return result;
 	}
 
 	if (stat(_tmp_file.c_str(), &st) == -1 || st.st_size == 0) {
@@ -98,8 +100,9 @@ ImageOpResult ImageView::ReadImage()
 		"-depth", "8",
 		"rgb:-");
 
-	if (!convert.Run(CurFile(), _file_size_str, "imagemagick", "Converting picture...")) {
-		return ImageOpResult::CANCELLED;
+	if (const auto result = convert.Run(CurFile(), _file_size_str, "imagemagick", "Converting picture...");
+			result != ImageOpResult::OK) {
+		return result;
 	}
 	std::vector<char> stdout_data;
 	convert.FetchStdout(stdout_data);
@@ -801,7 +804,7 @@ void ImageView::RunProcessingCommand()
 		std::vector<char> image_data(_orig_image.Size());
 		memcpy(image_data.data(), _orig_image.Ptr(0, 0), image_data.size());
 		cmd_exec.Stdin(image_data);
-		if (cmd_exec.Run(_render_file, _file_size_str, "", "Running custom command")) {
+		if (cmd_exec.Run(_render_file, _file_size_str, "", "Running custom command") == ImageOpResult::OK) {
 			if (cmd_exec.ExitSignal() != 0 || cmd_exec.ExitCode() != 0) {
 				ShowError({g_settings.Msg(M_CMD_FAILED)});
 			} else {
@@ -820,7 +823,7 @@ void ImageView::RunProcessingCommand()
 					});
 				}
 			}
-		} // else: user cancelled - do nothing
+		}
 	}
 	ForceShow();
 }

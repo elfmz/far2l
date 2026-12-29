@@ -20,6 +20,8 @@
 #include "EnsureDir.h"
 #include <utils.h>
 #include <RandomString.h>
+#include <StagedFile.h>
+#include <unistd.h>
 #include <os_call.hpp>
 
 static std::atomic<int>	s_reg_wipe_count{0};
@@ -338,11 +340,10 @@ template <class INT_T>
 
 static LONG RegValueDeserializeBinary(const char *s, LPBYTE lpData, LPDWORD lpcbData)
 {
-	DWORD cbData = 0;
-	if(lpcbData) {
-		cbData = *lpcbData;
-		*lpcbData = 0;
-	}
+	if (!lpcbData)
+		return lpData ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+	const DWORD cbData = lpData ? *lpcbData : 0;
+	*lpcbData = 0;
 	for (;;) {
 		while (s[0]=='\n' || s[0]=='\r' || s[0]==' ') ++s;
 		if (!s[0] || !s[1]) break;
@@ -729,16 +730,35 @@ extern "C" {
 			fprintf(stderr, "RegSetValueEx: bad handle - %p\n", hKey);
 			return ERROR_INVALID_HANDLE;
 		}
-		std::string s = wph->dir;
-		s+= WINPORT_REG_DIV_VALUE;
-		s+= Wide2MB(lpValueName);
-		//fprintf(stderr, "RegSetValue type=%u cbData=%u\n", dwType, cbData);
-		std::ofstream os;
-		os.open(s.c_str());
-		Wide2MB(lpValueName, s);
-		os << s << std::endl;
+		const std::string name = Wide2MB(lpValueName);
+		std::string path = wph->dir + WINPORT_REG_DIV_VALUE + name;
+		ApprovedDestination approved;
+		struct stat current{};
+		if (!approved.CaptureRegularFile(path, current))
+			return ERROR_ACCESS_DENIED;
+
+		StagedFile stage(path, approved);
+		if (!stage) return ERROR_WRITE_FAULT;
+		std::ofstream os(stage.Path());
+		if (!os) return ERROR_WRITE_FAULT;
+		os << name << '\n';
 		RegValueSerialize(os, dwType, lpData, cbData);
-		os << std::endl;
+		os << '\n';
+		os.close();
+		if (!os)
+			return ERROR_WRITE_FAULT;
+		if (approved.exists) {
+			struct stat staged{};
+			if (stat(stage.Path().c_str(), &staged) != 0)
+				return ERROR_WRITE_FAULT;
+			if ((current.st_uid != staged.st_uid || current.st_gid != staged.st_gid)
+					&& chown(stage.Path().c_str(), current.st_uid, current.st_gid) != 0)
+				return ERROR_WRITE_FAULT;
+			if (chmod(stage.Path().c_str(), approved.permissions) != 0)
+				return ERROR_WRITE_FAULT;
+		}
+		if (!stage.Publish())
+			return ERROR_WRITE_FAULT;
 		return ERROR_SUCCESS;
 	}
 

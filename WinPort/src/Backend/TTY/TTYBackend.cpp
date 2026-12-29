@@ -315,6 +315,10 @@ void TTYBackend::ReaderThread()
 					SetupAttachedTTY();
 					break;
 				}
+				if (!_exiting) {
+					// Socket setup can fail immediately. Pace retries while detached.
+					usleep(500000);
+				}
 			}
 		}
 	}

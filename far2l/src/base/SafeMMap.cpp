@@ -192,13 +192,12 @@ static inline void WriteCrashSigLog(int num, siginfo_t *info, void *ctx)
 		}
 
 		std::vector<char> input_backtrace(4096);
-		for (;;) {
-			const DWORD limit = input_backtrace.size();
-			const DWORD written = WINPORT(ReadConsoleInputBacktrace)(NULL, input_backtrace.data(), limit);
-			input_backtrace.resize(written);
-			if (written < limit) {
-				break;
-			}
+		// The requested size includes the terminator. Retry once on truncation,
+		// even if more input arrives while we are writing the crash report.
+		const DWORD needed = WINPORT(ReadConsoleInputBacktrace)(NULL, input_backtrace.data(), input_backtrace.size());
+		if (needed > input_backtrace.size()) {
+			input_backtrace.resize(needed);
+			WINPORT(ReadConsoleInputBacktrace)(NULL, input_backtrace.data(), needed);
 		}
 		FDWriteStr(fd, " 👉 INPUT BACKTRACE \n");
 		FDWriteStr(fd, input_backtrace.data());

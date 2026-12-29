@@ -22,6 +22,7 @@
 #include <mutex>
 #include <utimens_compat.h>
 #include "sudo_private.h"
+#include <StagedFile.h>
 #include "sudo.h"
 
 #if !defined(__APPLE__) and !defined(__FreeBSD__) && !defined(__NetBSD__) && !defined(__OpenBSD__) && !defined(__DragonFly__) && !defined(__CYGWIN__) && !defined(__HAIKU__)
@@ -372,6 +373,26 @@ extern "C" __attribute__ ((visibility("default"))) int sdc_fchmod(int fd, mode_t
 		}
 	}
 	return r;
+}
+
+extern "C" __attribute__ ((visibility("default"))) int sdc_copy_access_acl(int source, int destination)
+{
+	const int saved = errno;
+	if (CopyAccessACL(source, destination) == 0)
+		return 0;
+	if (!IsAccessDeniedErrno() || !TouchClientConnection(true))
+		return -1;
+	try {
+		ClientTransaction ct(SUDO_CMD_COPY_ACCESS_ACL);
+		ct.SendFD(source);
+		ct.SendFD(destination);
+		const int error = ct.RecvInt();
+		errno = error ? error : saved;
+		return error ? -1 : 0;
+	} catch (const std::exception &) {
+		errno = EIO;
+		return -1;
+	}
 }
 
 extern "C" __attribute__ ((visibility("default"))) DIR *sdc_opendir(const char *path)

@@ -28,10 +28,23 @@ int main()
     namespace fs = std::filesystem;
     std::ofstream("source") << "staged";
     std::ofstream("occupied") << "previous";
-    assert(!ReserveAndRename("source","occupied") && errno == EEXIST);
+    assert(!CopyExclusive("source","occupied", {}) && errno == EEXIST);
     assert(readText("occupied") == "previous");
-    assert(ReserveAndRename("source","fresh") && readText("fresh") == "staged");
-    assert(!ReserveAndRename("missing","failed") && !fs::exists("failed"));
+    assert(CopyExclusive("source","fresh", {}) && readText("fresh") == "staged");
+    assert(!CopyExclusive("missing","failed", {}) && !fs::exists("failed"));
+
+    // A replacement arriving after exclusive creation must survive.
+    StageIO competing;
+    competing.open_file = [](const char *name, int flags, unsigned mode) {
+        const int fd = open(name, flags, mode);
+        if (fd >= 0 && (flags & O_EXCL)) {
+            std::ofstream("concurrent") << "later";
+            assert(rename("concurrent", name) == 0);
+        }
+        return fd;
+    };
+    assert(!CopyExclusive("source", "late", competing));
+    assert(readText("late") == "later");
 
     assert(fs::create_directory("parent"));
     {
@@ -46,6 +59,16 @@ int main()
     std::ofstream("other") << "other writer";
     struct stat target{};
     assert(lstat("target", &target) == 0);
+    StageIO deny;
+    deny.copy_acl = [](int,int) { errno = EACCES; return -1; };
+    {
+        StagedFile stage("target", ApprovedDestination::Version(target), {}, deny);
+        assert(stage);
+        std::ofstream(stage.Path()) << "new content";
+        assert(!stage.Publish() && errno == EACCES);
+    }
+    assert(readText("target") == "prior");
+
     StageIO io;
     io.stat_entry = swapAfterCheck;
     {

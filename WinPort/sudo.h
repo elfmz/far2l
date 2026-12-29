@@ -54,6 +54,7 @@ extern "C" {
 	__attribute__ ((visibility("default"))) int sdc_fstat(int fd, struct stat *buf);
 	__attribute__ ((visibility("default"))) int sdc_ftruncate(int fd, off_t length);
 	__attribute__ ((visibility("default"))) int sdc_fchmod(int fd, mode_t mode);
+	__attribute__ ((visibility("default"))) int sdc_copy_access_acl(int source, int destination);
 	__attribute__ ((visibility("default"))) int sdc_closedir(DIR *dir);
 	__attribute__ ((visibility("default"))) DIR *sdc_opendir(const char *name);
 	__attribute__ ((visibility("default"))) struct dirent *sdc_readdir(DIR *dir);

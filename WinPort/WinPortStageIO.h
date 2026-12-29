@@ -9,6 +9,8 @@ inline StageIO WinPortStageIO()
 	StageIO io;
 	io.open_file = [](const char *path, int flags, unsigned mode) { return sdc_open(path, flags, mode); };
 	io.stat_entry = sdc_lstat;
+	io.resolve = sdc_realpath;
+	io.copy_acl = sdc_copy_access_acl;
 	io.rename_entry = sdc_rename;
 	io.link_entry = sdc_link;
 	io.unlink_entry = sdc_unlink;

@@ -46,6 +46,28 @@ def _copy_access_acl(target, path):
         if libc.copyfile(os.fsencode(target), os.fsencode(path), None, 1 | (1 << 18) | (1 << 19)):
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code))
+    elif sys.platform.startswith('freebsd'):
+        # FreeBSD sys/unistd.h and sys/acl.h define these selectors.
+        pc_acl_extended, pc_acl_nfs4 = 59, 64
+        acl_access, acl_nfs4 = 2, 4
+        if os.pathconf(target, pc_acl_nfs4) > 0:
+            kind = acl_nfs4
+        elif os.pathconf(target, pc_acl_extended) > 0:
+            kind = acl_access
+        else:
+            return
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.acl_get_file.restype = ctypes.c_void_p
+        acl = libc.acl_get_file(os.fsencode(target), kind)
+        if not acl:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+        try:
+            if libc.acl_set_file(os.fsencode(path), kind, ctypes.c_void_p(acl)):
+                code = ctypes.get_errno()
+                raise OSError(code, os.strerror(code))
+        finally:
+            libc.acl_free(ctypes.c_void_p(acl))
     elif sys.platform.startswith('linux'):
         key = 'system.posix_acl_access'
         try:
@@ -85,6 +107,8 @@ def _copy_file(source, destination):
     # Keep partial contents private and on the destination filesystem. A new
     # file gets the same creation mode and umask as an ordinary open(..., 'wb').
     with tempfile.TemporaryDirectory(dir=os.path.dirname(target), prefix='.far2l-clip-') as staging:
+        # Inherited default ACLs can remove the directory search bit.
+        os.chmod(staging, 0o700)
         path = os.path.join(staging, 'data')
         with open(source, 'rb') as reader, open(path, 'xb') as writer:
             if _version(os.fstat(reader.fileno())) != _version(original):
@@ -121,7 +145,7 @@ class Plugin(PluginBase):
         for uri in data.rstrip(b'\0').decode('utf8').split('\n'):
             if not uri.startswith('file:///'):
                 continue
-            source = uri[len('file://'):].rstrip('\r')
+            source = uri[len('file://'):]  # SET uses raw paths, including trailing CR
             try:
                 _copy_file(source, os.path.join(pwd, os.path.basename(source)))
             except (OSError, ValueError) as error:

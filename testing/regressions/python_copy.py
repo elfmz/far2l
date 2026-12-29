@@ -1,6 +1,7 @@
 """Run Python Clip SET/GET on disposable panels without loading far2lc or a desktop clipboard."""
 import errno
 import logging
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -123,7 +124,7 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), self.content)
 
     def test_alias(self):
-        self.target.hardlink_to(self.source)
+        os.link(self.source, self.target)
         self.get.OpenPlugin(0, 0)
         self.assertEqual(self.source.read_bytes(), self.content)
         self.assertTrue(self.target.samefile(self.source))
@@ -140,6 +141,15 @@ class PythonClipboard(unittest.TestCase):
         self.get.OpenPlugin(0, 0)
         self.assertTrue(self.target.is_symlink())
         self.assertEqual(other.read_bytes(), self.content)
+
+    def test_trailing_carriage_return(self):
+        selected = self.left / 'name\r'
+        selected.write_bytes(b'selected')
+        (self.left / 'name').write_bytes(b'different')
+        (self.right / 'name').write_bytes(b'prior')
+        self.get.CopyFiles(('file://' + str(selected)).encode())
+        self.assertEqual((self.right / 'name\r').read_bytes(), b'selected')
+        self.assertEqual((self.right / 'name').read_bytes(), b'prior')
 
     def test_missing_source(self):
         self.source.unlink()

@@ -33,8 +33,10 @@ static int update(pthread_t, int policy, const struct sched_param *p)
 
 int main()
 {
+    errno = EIO;
     getError = EINVAL;
     assert(!WINPORT(SetThreadPriority)(THREAD_PRIORITY_IDLE) && !calls);
+    assert(errno == EINVAL);
     getError = 0;
     minimum = -1;
     assert(!WINPORT(SetThreadPriority)(0) && !calls);
@@ -43,8 +45,10 @@ int main()
     assert(!WINPORT(SetThreadPriority)(0) && !calls);
     maximum = 10;
 
+    errno = EIO;
     setError = EPERM;
     assert(!WINPORT(SetThreadPriority)(THREAD_PRIORITY_HIGHEST) && calls == 1);
+    assert(errno == EPERM);
     setError = 0;
     assert(WINPORT(SetThreadPriority)(THREAD_PRIORITY_IDLE) && applied == 2);
     assert(WINPORT(SetThreadPriority)(THREAD_PRIORITY_HIGHEST) && applied == 10);

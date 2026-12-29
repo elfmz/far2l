@@ -1106,6 +1106,14 @@ int CommandLine::ProcessKey(FarKey Key)
 		case KEY_F8:
 			ProcessKey_ClearTerminalHistory();
 			return TRUE;
+		case KEY_CTRLSHIFTDEL:
+			// clears the screen only, scrollback (F3/F4) is kept, but the cleared output is not added to it
+			ClearScreen(FarColorToReal(COL_COMMANDLINEUSERSCREEN));
+			SaveBackground();
+			ShowBackground();
+			Redraw();
+			CtrlObject->MainKeyBar->Refresh(Opt.ShowKeyBar);
+			return TRUE;
 		case KEY_F2:
 			UserMenu::Present(false);
 			return TRUE;

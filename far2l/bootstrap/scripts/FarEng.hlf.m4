@@ -1622,6 +1622,8 @@ like NetRocks SFTP/SCP protocols to execute remote commands.
 
   Cleanup terminal history and screen                               #F8#
 
+  Clear terminal screen, keep history                   #Ctrl+Shift+Del#
+
   Usual signals                                         #Ctrl+C, Ctrl+Z#
 
   Hard kill everything in shell                             #Ctrl+Alt+C#

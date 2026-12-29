@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <chrono>
 #include <exception>
 #include <sys/ioctl.h>
 
@@ -112,8 +113,6 @@ TTYBackend::~TTYBackend()
 	}
 
 	OnConsoleExit();
-
-	_exiting = true;
 
 	if (_reader_trd) {
 		if (os_call_ssize(write, _kickass[1], (const void*)&_kickass, (size_t)1) == -1) {
@@ -310,11 +309,17 @@ void TTYBackend::ReaderThread()
 			} else {
 				const std::string &info = StrWide2MB(g_winport_con_out->GetTitle());
 				int np = TTYReviveMe(_stdin, _stdout, _kickass[0], info);
+				if (np == TTY_REVIVE_CANCELLED) {
+					continue;
+				}
 				if (np != -1) {
 					_notify_pipe = np;
 					SetupAttachedTTY();
 					break;
 				}
+				// Pace reconnect failures and let shutdown interrupt the wait.
+				std::unique_lock<std::mutex> lock(_async_mutex);
+				_async_cond.wait_for(lock, std::chrono::milliseconds(500), [this] { return _exiting; });
 			}
 		}
 	}

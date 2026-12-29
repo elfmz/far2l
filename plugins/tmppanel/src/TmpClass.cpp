@@ -7,7 +7,7 @@ Temporary panel plugin class implementation
 
 #include "TmpPanel.hpp"
 #include <ScopeHelpers.h>
-#include <StagedFile.h>
+#include <WinPortStageIO.h>
 #include <WideMB.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -156,12 +156,10 @@ int TmpPanel::PutDirectoryContents(const wchar_t *Path)
 				ARRAYSIZE(MsgItems), 0);
 	}
 	if (Opt.SelectedCopyContents) {
-		FAR_FIND_DATA *DirItems;
+		FAR_FIND_DATA *DirItems = nullptr;
 
-		int DirItemsNumber;
+		int DirItemsNumber = 0;
 		if (!Info.GetDirList(Path, &DirItems, &DirItemsNumber)) {
-			FreePanelItems(TmpPanelItem, TmpItemsNumber);
-			TmpItemsNumber = 0;
 			return FALSE;
 		}
 		struct PluginPanelItem *NewPanelItem = (struct PluginPanelItem *)realloc(TmpPanelItem,
@@ -235,6 +233,11 @@ void TmpPanel::CommitPutFiles(HANDLE hRestoreScreen, int Success)
 {
 	if (Success)
 		RemoveDups();
+	// Even a partially completed batch may have moved the array.
+	if (StartupOptCommonPanel) {
+		CommonPanels[PanelIndex].Items = TmpPanelItem;
+		CommonPanels[PanelIndex].ItemsNumber = TmpItemsNumber;
+	}
 	Info.RestoreScreen(hRestoreScreen);
 }
 
@@ -689,13 +692,14 @@ static bool WriteListFile(std::string path, const PluginPanelItem *items, int co
 {
 	ApprovedDestination approved;
 	struct stat target{};
-	if (!approved.CaptureRegularFile(path, target))
+	const auto io = WinPortStageIO();
+	if (!approved.CaptureRegularFile(path, target, io))
 		return false;
 
-	StagedFile stage(path, approved);
+	StagedFile stage(path, approved, {}, io);
 	if (!stage)
 		return false;
-	FDScope out(stage.Path().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	FDScope out(io.open_file(stage.Path().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644));
 	if (!out.Valid())
 		return false;
 
@@ -718,16 +722,6 @@ static bool WriteListFile(std::string path, const PluginPanelItem *items, int co
 		}
 	}
 
-	if (approved.exists) {
-		struct stat staged{};
-		if (fstat(out, &staged) != 0)
-			return false;
-		if ((target.st_uid != staged.st_uid || target.st_gid != staged.st_gid)
-				&& fchown(out, target.st_uid, target.st_gid) != 0)
-			return false;
-		if (fchmod(out, approved.permissions) != 0)
-			return false;
-	}
 	if (fsync(out) != 0 || close(out.Detach()) != 0)
 		return false;
 	return stage.Publish();

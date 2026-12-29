@@ -19,6 +19,7 @@ check('Panel list streaming, encoding, write failure and publication', r'''
 #include "utils/src/StagedFile.cpp"
 #endif
 #include "ScopeHelpers.h"
+StageIO WinPortStageIO() { return {}; }
 
 FDScope::FDScope(const char *p,int flags,int mode):_fd(open(p,flags,mode)){}
 FDScope::~FDScope(){ if (_fd>=0) close(_fd); }

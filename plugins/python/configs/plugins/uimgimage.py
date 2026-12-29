@@ -86,17 +86,25 @@ class Plugin(PluginBase):
 
     @staticmethod
     def OpenFilePlugin(parent, info, ffi, ffic, Name, Data, DataSize, OpMode):
-        name = ffi.string(ffi.cast("wchar_t *", Name))
+        if Name:
+            name = ffi.string(ffi.cast("wchar_t *", Name))
+            Plugin(parent, info, ffi, ffic)._show_file(name)
+        return False
+
+    def _show_file(self, name):
+        if not name:
+            return
         try:
             img = Image.open(name)
-        except:
-            log.debug(f"unsupported image type fqname=%s", fqname)
-            return False
-        self = Plugin(parent, info, ffi, ffic)
+        except (OSError, ValueError):
+            log.debug("Unsupported image format")
+            return
         try:
             self.View(name, img)
+        except Exception:
+            log.exception("Image viewer failed")
         finally:
-            return False
+            img.close()
 
     def OpenPlugin(self, OpenFrom, Item):
         if OpenFrom == 5:
@@ -113,15 +121,7 @@ class Plugin(PluginBase):
         else:
             log.debug(f"unsupported open from {OpenFrom}")
             return
-        try:
-            img = Image.open(fqname)
-        except:
-            log.debug(f"unsupported image type fqname=%s", OpenFrom, fqname)
-            return
-        try:
-            self.View(fqname, img)
-        finally:
-            return
+        self._show_file(fqname)
 
     def View(self, name, img):
         winport = self.ffi.cast("struct WINPORTDECL *", far2lc.WINPORT())
@@ -228,7 +228,9 @@ class Plugin(PluginBase):
             )
             dlg = b.build_nobox(0, 0, area.Right+1, area.Bottom)
 
-            res = self.info.DialogRun(dlg.hDlg)
-            self.info.DialogFree(dlg.hDlg)
+            try:
+                res = self.info.DialogRun(dlg.hDlg)
+            finally:
+                self.info.DialogFree(dlg.hDlg)
             if res != 999:
                 break

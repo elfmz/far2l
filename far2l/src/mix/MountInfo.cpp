@@ -117,7 +117,8 @@ struct Mountpoints : std::vector<Mountpoint>
 	{
 		std::mutex mtx;
 		std::condition_variable cond;
-		int cnt{0};
+		size_t cnt = 0;
+		bool accepting = true;
 	} pending;
 };
 
@@ -133,6 +134,9 @@ class ThreadedStatFS : Threaded
 		struct statfs s{};
 		int r = statfs((*_mps)[_mpi].path.c_str(), &s);
 		if (r == 0) {
+			std::lock_guard<std::mutex> lock(_mps->pending.mtx);
+			if (!_mps->pending.accepting)
+				return nullptr;
 			(*_mps)[_mpi].total = ((unsigned long long)s.f_blocks) * s.f_bsize; //f_frsize;
 			(*_mps)[_mpi].avail = ((unsigned long long)s.f_bavail) * s.f_bsize; //f_frsize;
 			(*_mps)[_mpi].free_ = ((unsigned long long)s.f_bfree) * s.f_bsize; //f_frsize;
@@ -150,6 +154,8 @@ public:
 	ThreadedStatFS(std::shared_ptr<Mountpoints> &mps, size_t mpi)
 		: _mps(mps), _mpi(mpi)
 	{
+		std::lock_guard<std::mutex> lock(_mps->pending.mtx);
+		++_mps->pending.cnt;
 		++s_mount_info_threads;
 	}
 
@@ -320,31 +326,19 @@ MountInfo::MountInfo(bool for_location_menu)
 			try {
 				(*_mountpoints)[i].bad = true;
 				(new ThreadedStatFS(_mountpoints, i))->Start();
-				std::unique_lock<std::mutex> lock(_mountpoints->pending.mtx);
-				_mountpoints->pending.cnt++;
 
 			} catch (std::exception &e) {
 				fprintf(stderr, "%s: %s\n", __FUNCTION__, e.what());
 			}
 		}
-		for (DWORD ms = 0; ;) {
-			std::chrono::milliseconds ms_before = std::chrono::duration_cast< std::chrono::milliseconds >
-				(std::chrono::steady_clock::now().time_since_epoch());
-			{
-				std::unique_lock<std::mutex> lock(_mountpoints->pending.mtx);
-				if (_mountpoints->pending.cnt == 0) {
-					break;
-				}
-				_mountpoints->pending.cond.wait_for(lock,
-					std::chrono::milliseconds(DISK_SPACE_QUERY_TIMEOUT_MSEC - ms));
-			}
-			ms+= (std::chrono::duration_cast< std::chrono::milliseconds >
-				(std::chrono::steady_clock::now().time_since_epoch()) - ms_before).count();
-			if (ms >= DISK_SPACE_QUERY_TIMEOUT_MSEC) {
-				fprintf(stderr, "%s: timed out\n", __FUNCTION__);
-				break;
-			}
+		auto &pending = _mountpoints->pending;
+		std::unique_lock<std::mutex> lock(pending.mtx);
+		if (!pending.cond.wait_for(lock, std::chrono::milliseconds(DISK_SPACE_QUERY_TIMEOUT_MSEC),
+				[&]{ return pending.cnt == 0; })) {
+			fprintf(stderr, "%s: timed out\n", __FUNCTION__);
 		}
+		// Workers can outlive the menu. Publish an immutable snapshot to Enum().
+		pending.accepting = false;
 	}
 
 	for (const auto &it : *_mountpoints) {

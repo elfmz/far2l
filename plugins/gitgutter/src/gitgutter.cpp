@@ -105,17 +105,21 @@ static FILE *MakeTempFile(std::string &path)
 	return f;
 }
 
+static bool FinishTempFile(FILE *f, std::string &path, bool complete)
+{
+	if (fclose(f) == 0 && complete)
+		return true;
+	unlink(path.c_str());
+	path.clear();
+	return false;
+}
+
 static bool WriteTextToTempFile(const std::string &text, std::string &path)
 {
 	FILE *f = MakeTempFile(path);
-	if (!f) {
+	if (!f)
 		return false;
-	}
-	if (!text.empty()) {
-		fwrite(text.data(), 1, text.size(), f);
-	}
-	fclose(f);
-	return true;
+	return FinishTempFile(f, path, fwrite(text.data(), 1, text.size(), f) == text.size());
 }
 
 static bool RunCommand(const std::string &cmd, std::string &out)
@@ -718,12 +722,8 @@ static bool WriteEditorBufferToTemp(std::string &path)
 	std::string mb;
 	for (int i = 0; i < ei.TotalLines; ++i) {
 		egs.StringNumber = i;
-		if (!g_info.EditorControl(ECTL_GETSTRING, &egs)) {
-			fclose(f);
-			unlink(path.c_str());
-			path.clear();
-			return false;
-		}
+		if (!g_info.EditorControl(ECTL_GETSTRING, &egs))
+			return FinishTempFile(f, path, false);
 		mb.clear();
 		if (egs.StringText && egs.StringLength > 0) {
 			Wide2MB(egs.StringText, egs.StringLength, mb, false);
@@ -733,10 +733,10 @@ static bool WriteEditorBufferToTemp(std::string &path)
 		} else if (i + 1 < ei.TotalLines) {
 			mb+= '\n';
 		}
-		fwrite(mb.data(), 1, mb.size(), f);
+		if (fwrite(mb.data(), 1, mb.size(), f) != mb.size())
+			return FinishTempFile(f, path, false);
 	}
-	fclose(f);
-	return true;
+	return FinishTempFile(f, path, true);
 }
 
 static bool WriteBaselineToTemp(const std::string &repo_root, const std::string &rel_path,

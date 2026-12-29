@@ -1,4 +1,4 @@
-"""Mount lookup, Linux table parsing and late capacity results without real mounts."""
+"""Test early and late capacity results without real mounts."""
 from native_test import ROOT, check
 
 code = (ROOT / 'far2l/src/mix/MountInfo.cpp').read_text()
@@ -49,7 +49,7 @@ std::string InMyConfig(const char*,bool){return "missing";}
 struct LocationsMenuExceptions{bool Match(const char*){return false;}};
 namespace Environment {void UnescapeCLikeSequences(std::string&){}}
 struct statfs{
-    int f_blocks=12,f_bavail=4,f_bfree=7,f_bsize=1024,f_flags=0,f_type=0;
+    int f_blocks=12,f_bavail=4,f_bfree=7,f_bsize=1024,f_flags=0,f_flag=0,f_type=0;
     const char* f_fstypename="";
 };
 int statfs(const char*,struct statfs*){return 0;}

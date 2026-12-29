@@ -1,6 +1,7 @@
 """Run Python Clip SET/GET on disposable panels without loading far2lc or a desktop clipboard."""
 import errno
 import logging
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -30,6 +31,7 @@ class Clipboard:
         self.payload = {}
         self.releases = 0
         self.null_writes = 0
+        self.borrowed = []
 
     def cast(self, kind, value):
         return value
@@ -49,6 +51,9 @@ class Clipboard:
 
     def CloseClipboard(self):
         self.open = False
+        for data in self.borrowed:
+            data[:] = b'\0' * len(data)
+        self.borrowed.clear()
         return True
 
     def RegisterClipboardFormat(self, name):
@@ -70,7 +75,11 @@ class Clipboard:
         return data
 
     def GetClipboardData(self, fmt):
-        return self.payload.get(fmt, self.NULL)
+        if fmt not in self.payload:
+            return self.NULL
+        data = bytearray(self.payload[fmt])
+        self.borrowed.append(data)
+        return data
 
 
 class PythonClipboard(unittest.TestCase):
@@ -120,6 +129,20 @@ class PythonClipboard(unittest.TestCase):
         del self.clip.payload[URI]
         self.get.OpenPlugin(0, 0)
         self.assertEqual(self.target.read_bytes(), self.content)
+
+    def test_gnome_source_alias(self):
+        del self.clip.payload[URI]
+        os.link(self.source, self.target)
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.source.read_bytes(), self.content)
+        self.assertTrue(self.target.samefile(self.source))
+
+    def test_gnome_missing_source(self):
+        del self.clip.payload[URI]
+        self.target.write_bytes(b'prior')
+        self.source.unlink()
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), b'prior')
 
     def test_register_in_session(self):
         self.clip.payload.clear()

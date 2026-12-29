@@ -166,6 +166,8 @@ bool saveKeyFileOption(const std::string& path, const std::string& section,
 }
 
 FarEditorSet::FarEditorSet()
+    : spellChecker(GetConfigPath(UnicodeString("/plug/spelling-words.txt"))->getChars(),
+                   InMyConfig("plugins/colorer/spelling-words.txt", false))
 {
   settingsIni = InMyConfig("plugins/colorer/config.ini");
   spellingIni = InMyConfig("plugins/colorer/spelling.ini");

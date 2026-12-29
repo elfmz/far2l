@@ -29,7 +29,7 @@ class SpellChecker
   static constexpr char SystemLocale[] = "locale";
   static std::vector<std::string> dictionaryTags(const std::string& language);
 
-  SpellChecker();
+  SpellChecker(const char* bundledWordsPath, const std::string& userWordsPath);
   ~SpellChecker();
   Status prepare(std::string_view language, bool retry = false);
   std::vector<std::string> listDictionaries() const;
@@ -40,6 +40,7 @@ class SpellChecker
  private:
   struct Enchant;
   std::unique_ptr<Enchant> enchant;
+  std::vector<std::string> sessionWords;
   std::optional<std::string> language;
   std::vector<std::string> unavailable;
 };

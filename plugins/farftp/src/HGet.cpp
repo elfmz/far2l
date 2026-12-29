@@ -1,6 +1,27 @@
 #include <all_far.h>
 
 #include "Int.h"
+#include <StagedFile.h>
+#include <cerrno>
+
+static bool ExportHost(FTPHost &host, const char *path, const struct stat *previous)
+{
+	// Supersede the approved directory entry, never follow a link to its target.
+	if (previous && !S_ISREG(previous->st_mode) && !S_ISLNK(previous->st_mode))
+		return false;
+
+	std::string directory(path);
+	const auto slash = directory.rfind('/');
+	if (slash != std::string::npos) {
+		directory.resize(slash);
+		if (!DoCreateDirectory(directory.data()))
+			return false;
+	}
+
+	const auto approved = previous ? ApprovedDestination::Version(*previous) : ApprovedDestination{};
+	StagedFile stage(path, approved);
+	return stage && host.WriteINI(stage.Path().c_str()) && stage.Publish();
+}
 
 int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Move, String &DestPath,
 		int OpMode)
@@ -44,6 +65,7 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 		return 0;
 
 	int OverwriteAll = FALSE, SkipAll = FALSE, Rename = FALSE;
+	bool skipped = false, exported = false;
 	int n;
 	FTPHost *p;
 	FTPHost h;
@@ -88,7 +110,7 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 			// Check for folders
 			if (p->Folder) {
 				SayMsg(FMSG(MCanNotMoveFolder));
-				return TRUE;
+				return FALSE;
 			}
 
 			h.Assign(p);
@@ -99,7 +121,8 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 
 			if (Move && !p->Folder) {
 				RegWipeScope reg_wipe_scope;
-				FP_DeleteRegKey(p->RegKey);
+				if (!FP_DeleteRegKey(p->RegKey))
+					return FALSE;
 
 				if (n < ItemsNumber)
 					PanelItem[n].Flags&= ~PPIF_SELECTED;
@@ -110,19 +133,22 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 
 		// INI
 		for (n = 0; n < il.Count(); n++) {
+			if (CheckForEsc(FALSE))
+				return -1;
 			p = FTPHost::Convert(&il.List[n]);
-
-			if (!p)
-				continue;
-
-			if (p->Folder) {
+			if (!p) {
+				// ExpandList clears the host tag on directory containers.
+				if (!(il.List[n].FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+					skipped = true;
 				continue;
 			}
+			if (p->Folder)
+				continue;
 
 			p->MkINIFile(DestName, HostsPath, DestPath.c_str());
-			struct stat s = {0};
-			bool dest_exists = (sdc_stat(DestName, &s) == 0);
-			// DWORD DestAttr=GetFileAttributes(DestName);
+			struct stat s{};
+			const bool dest_exists = lstat(DestName, &s) == 0;
+			const bool can_write = dest_exists || errno == ENOENT;
 
 			if (!IS_SILENT(OpMode) && !OverwriteAll && dest_exists) {
 				if (SkipAll)
@@ -144,7 +170,9 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 						break;
 					case 3:
 						SkipAll = TRUE;
+						[[fallthrough]];
 					case 2:
+						skipped = true;
 						continue;
 					case -1:
 					case 4:
@@ -152,32 +180,22 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 				}
 			}
 
-			int WriteFailed = FALSE;
-
-			if (dest_exists) {
-				if (unlink(DestName) == -1)
-					WriteFailed = TRUE;
-				//				if(!WINPORT(DeleteFile)(DestName))
-				//				if(!WINPORT(SetFileAttributes)(DestName,FILE_ATTRIBUTE_NORMAL) && !DeleteFile(DestName//))
-				//				WriteFailed=TRUE;
-			}
-
-			if (!WriteFailed) {
-				if (!p->WriteINI(DestName)) {
-					WriteFailed = TRUE;
-					unlink(DestName);
-				} else if (Move) {
-					RegWipeScope reg_wipe_scope;
-					FP_DeleteRegKey(p->RegKey);
-				}
-			}
-
-			if (WriteFailed) {
+			if (!can_write || !ExportHost(*p, DestName, dest_exists ? &s : nullptr)) {
 				LPCSTR MsgItems[] = {FMSG(MError), FMSG(MCannotCopyHost), DestName, FMSG(MOk)};
 				FMessage(FMSG_WARNING | FMSG_DOWN | FMSG_ERRORTYPE, NULL, MsgItems, ARRAYSIZE(MsgItems), 1);
 				return (0);
 			}
+			exported = true;
+			if (Move) {
+				RegWipeScope reg_wipe_scope;
+				if (!FP_DeleteRegKey(p->RegKey))
+					return FALSE;
+			}
 		}	// INI
+
+	// RegDeleteKey removes a folder's values before it can report remaining children.
+	if (!Rename && (skipped || !exported))
+		return FALSE;
 
 	if (Move)
 		for (n = il.Count() - 1; n >= 0; n--) {
@@ -188,7 +206,8 @@ int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Mo
 
 			if (p && p->Folder) {
 				RegWipeScope reg_wipe_scope;
-				FP_DeleteRegKey(p->RegKey);
+				if (!FP_DeleteRegKey(p->RegKey))
+					return FALSE;
 
 				if (n < ItemsNumber)
 					PanelItem[n].Flags&= ~PPIF_SELECTED;

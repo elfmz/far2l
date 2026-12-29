@@ -577,25 +577,9 @@ BOOL FTPHost::WriteINI(LPCSTR nm)
 {
 	PROC(("FTPHost::WriteINI", "%s", nm))
 	char HexStr[MAX_PATH * 2];
-	BOOL res;
-	// CreateDirectory
-	char *m = (char *)strrchr(nm, '/');		// BUGBUG
-
-	if (m) {
-		StrCpy(HexStr, nm, ARRAYSIZE(HexStr));
-		m = strrchr(HexStr, '/');
-		*m = 0;
-
-		if (!DoCreateDirectory(HexStr))
-			return FALSE;
-	}
-
-	// Write INI
 	KeyFileHelper kfh(nm, false);
-	// WritePrivateProfileString(NULL,NULL,NULL,nm);
+	kfh.DisableAutoSave();
 	PasswordToHex(Password, HexStr);
-	kfh.SetString("FarFTP", "Version", FTPHOST_VERSION);
-	kfh.SetString("FarFTP", "Version", FTPHOST_VERSION);
 	kfh.SetString("FarFTP", "Version", FTPHOST_VERSION);
 	kfh.SetString("FarFTP", "Url", HostName);
 	kfh.SetString("FarFTP", "User", User);
@@ -618,9 +602,5 @@ BOOL FTPHost::WriteINI(LPCSTR nm)
 	kfh.SetInt("FarFTP", "UseStartSpaces", UseStartSpaces);
 	kfh.SetInt("FarFTP", "ProcessCmd", ProcessCmd);
 	kfh.SetString("FarFTP", "CharTable", HostTable);
-
-	// if(res)
-	//	WritePrivateProfileString(NULL,NULL,NULL,nm);
-
-	return TRUE;
+	return kfh.Save();
 }

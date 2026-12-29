@@ -11,10 +11,13 @@ or via `git log --no-merges --pretty=format:"%as: %B"`).
 * Fix NUL chars in copypasted strings
 * Fix directory creation with quotes in the name
 * Find file (**Alt+F7**): **Respect .gitignore** for local searches, enabled by default. Applies project `.gitignore` patterns during traversal and skips matching directory trees without launching Git.
+* Fix regression: live folder size increasing on **F3** in panel
+* _New:_ Multiple named folder bookmarks per hotkey
 * Fix: Pass multiline commands to plugins
 * Editor: Support multiline regex search and replace
 * Editor: Show physical line-ending CR and LF (toggled by **Ctrl+Shift+F5**)
 * Editor: Follow links by **Ctrl+Enter** (for URLs starting with https:, http: or mailto:) in system default browser
+* _colorer plugin_: _New:_ live _spell checking_ with Enchant2 (see in Editor **F11**->_Spell checking_ and in plugin help macros for quick run)
 * _colorer plugin_: Preview coloring on large editor jumps and fix parse-cache bounds for large files
 * _NetRocks plugin_: speed up SMB directory enumeration and Allow nonempty folders removal in connection list
 * _Transformer plugin_: add modal image previews

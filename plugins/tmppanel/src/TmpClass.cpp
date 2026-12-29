@@ -150,42 +150,42 @@ int TmpPanel::PutDirectoryContents(const wchar_t *Path)
 		Opt.SelectedCopyContents = !Info.Message(Info.ModuleNumber, FMSG_MB_YESNO, L"Config", MsgItems,
 				ARRAYSIZE(MsgItems), 0);
 	}
-	if (!Opt.SelectedCopyContents)
-		return TRUE;
+	if (Opt.SelectedCopyContents) {
+		FAR_FIND_DATA *DirItems = nullptr;
 
-	FAR_FIND_DATA *entries = nullptr;
-	int count = 0;
-	if (!Info.GetDirList(Path, &entries, &count))
-		return FALSE;
-
-	// Own the SDK listing until every name has been copied. Keep the existing
-	// panel (including earlier selections) intact if the append cannot finish.
-	int copied = 0;
-	if (count > 0 && count <= INT_MAX - TmpItemsNumber
-			&& size_t(TmpItemsNumber + count) <= SIZE_MAX / sizeof(*TmpPanelItem)) {
-		auto *items = static_cast<PluginPanelItem *>(realloc(TmpPanelItem,
-				sizeof(*TmpPanelItem) * (TmpItemsNumber + count)));
-		if (items) {
-			TmpPanelItem = items;
-			for (; copied < count; ++copied) {
-				auto &item = items[TmpItemsNumber + copied];
-				item = {};
-				item.UserData = TmpItemsNumber + copied;
-				item.FindData = entries[copied];
-				const wchar_t *name = entries[copied].lpwszFileName;
-				item.FindData.lpwszFileName = name ? wcsdup(name) : nullptr;
-				if (!item.FindData.lpwszFileName)
-					break;
+		int DirItemsNumber = 0;
+		if (!Info.GetDirList(Path, &DirItems, &DirItemsNumber)) {
+			return FALSE;
+		}
+		// Own the SDK listing until every name has been copied. Keep the existing
+		// panel (including earlier selections) intact if the append cannot finish.
+		int copied = 0;
+		if (DirItemsNumber > 0 && DirItemsNumber <= INT_MAX - TmpItemsNumber
+				&& size_t(TmpItemsNumber + DirItemsNumber) <= SIZE_MAX / sizeof(*TmpPanelItem)) {
+			auto *items = static_cast<PluginPanelItem *>(realloc(TmpPanelItem,
+					sizeof(*TmpPanelItem) * (TmpItemsNumber + DirItemsNumber)));
+			if (items) {
+				TmpPanelItem = items;
+				for (; copied < DirItemsNumber; ++copied) {
+					auto &item = items[TmpItemsNumber + copied];
+					item = {};
+					item.UserData = TmpItemsNumber + copied;
+					item.FindData = DirItems[copied];
+					const wchar_t *name = DirItems[copied].lpwszFileName;
+					item.FindData.lpwszFileName = name ? wcsdup(name) : nullptr;
+					if (!item.FindData.lpwszFileName)
+						break;
+				}
 			}
 		}
+		Info.FreeDirList(DirItems, DirItemsNumber);
+		if (copied != DirItemsNumber) {
+			while (copied > 0)
+				free((void *)TmpPanelItem[TmpItemsNumber + --copied].FindData.lpwszFileName);
+			return FALSE;
+		}
+		TmpItemsNumber+= DirItemsNumber;
 	}
-	Info.FreeDirList(entries, count);
-	if (copied != count) {
-		while (copied > 0)
-			free((void *)TmpPanelItem[TmpItemsNumber + --copied].FindData.lpwszFileName);
-		return FALSE;
-	}
-	TmpItemsNumber+= count;
 	return TRUE;
 }
 

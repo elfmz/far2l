@@ -8,6 +8,7 @@ check('Terminal startup reports pipe/thread failures and recovers',r'''
 #include <atomic>
 #include <cassert>
 #include <cerrno>
+#include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
 #include <cstdio>
@@ -51,6 +52,12 @@ int spawn(pthread_t* t,const pthread_attr_t* a,void*(*f)(void*),void* data){
 #undef pthread_create
 struct Shell {
     int _fd_out;
+    int _leader_pid = -1;
+    unsigned _exit_code = 0;
+    bool _console_switch_requested = false;
+    int kills = 0;
+    void SendSignalToVT(int sig){ assert(sig == SIGKILL); ++kills; }
+    void CheckLeaderAlive(bool wait){ assert(wait); _leader_pid = -1; }
     HANDLE _console_handle=nullptr;
     VTInputReader _input_reader{nullptr};
     VTOutputReader _output_reader{nullptr};
@@ -89,14 +96,20 @@ int main(){
         fail_pipe=mode==0;
         fail_at=mode;
         starts=wakes=0;
+        s._leader_pid=42;
+        s._exit_code=0;
+        s._console_switch_requested=true;
         s.StartIOReaders();
         {
             InterThreadLock lock;
             if(!s._output_reader.IsDeactivated() || !wakes)++errors;
         }
         s.StopIOReaders();
+        if (s._exit_code!=unsigned(-1) || s._leader_pid!=-1 ||
+                s._console_switch_requested || s.kills!=mode+1) ++errors;
     }
     fail_at=0;
+    s._leader_pid=43;
     s.StartIOReaders();
     {InterThreadLock lock;assert(!s._output_reader.IsDeactivated());}
     close(fds[1]);
@@ -105,6 +118,7 @@ int main(){
         assert(cv.wait_for(lock,std::chrono::seconds(3),[&]{return s._output_reader.IsDeactivated();}));
     }
     s.StopIOReaders();close(fds[0]);
+    assert(s._leader_pid==43 && s.kills==3);
     fprintf(stderr,"Unreported reader failures: %d\n",errors);
     assert(!errors);
 }

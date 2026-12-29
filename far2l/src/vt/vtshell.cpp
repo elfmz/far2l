@@ -24,6 +24,7 @@
 #include <base64.h>
 #include <StackSerializer.h>
 #include <ScopeHelpers.h>
+#include <os_call.hpp>
 #include "dirmix.hpp"
 #include "vtansi.h"
 #include "vtlog.h"
@@ -165,7 +166,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 
 	std::string _startup_marker, _start_marker, _exit_marker;
 	std::string _host_id;
-	unsigned int _exit_code;
+	unsigned int _exit_code = -1;
 	bool _may_notify{false};
 	std::atomic<bool> _allow_osc_clipset{false};
 	std::atomic<bool> _alternate_mode{false};
@@ -417,7 +418,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		cmd+= VT_ComposeMarkerCommand(_startup_marker);
 		cmd+= '\n';
 		StartIOReaders();
-		for (;;) {
+		while (!_output_reader.StartFailed()) {
 			const auto now = GetProcessUptimeMSec();
 			if (when_printed_cmd == 0 || now - when_printed_cmd >= 300) {
 				when_printed_cmd = now;
@@ -1111,7 +1112,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 	{
 		std::lock_guard<std::mutex> lock(_inout_control_mutex);
 		if (!_input_reader.Start(_console_handle)) {
-			_output_reader.Deactivate();
+			_output_reader.Deactivate(true);
 			return;
 		}
 		_output_reader.Start(_fd_out);
@@ -1122,6 +1123,16 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		std::lock_guard<std::mutex> lock(_inout_control_mutex);
 		_output_reader.Stop();
 		_input_reader.Stop();
+		// Deactivation can mean either EOF or a failed start. A submitted
+		// command may still be running without a reader in the latter case.
+		if (_output_reader.StartFailed()) {
+			_exit_code = -1;
+			_console_switch_requested = false;
+			if (_leader_pid != -1) {
+				SendSignalToVT(SIGKILL);
+				CheckLeaderAlive(true);
+			}
+		}
 	}
 
 	bool ExecuteCommandBegin(const char *cd, const char *cmd, bool force_sudo) // return false on failure
@@ -1294,13 +1305,24 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 				_vta.OnDetached();
 				DeliverPendingWindowInfo();
 				_console_handle = WINPORT(ForkConsole)(NULL);//CommandTerminated
-				PrintNoticeOnPrimaryConsole(Msg::CommandBackgrounded);
 				StartIOReaders();
-				return false;
+				if (!_output_reader.StartFailed()) {
+					PrintNoticeOnPrimaryConsole(Msg::CommandBackgrounded);
+					return false;
+				}
+				// Undo the fork before returning failure to the primary console.
+				StopIOReaders();
+				VTLog::ConsoleJoined(_console_handle);
+				WINPORT(JoinConsole)(NULL, _console_handle);
+				_console_handle = NULL;
+				_vta.OnReattached();
 			}
 		}
 
-		ExecuteCommandEnd();
+		if (_output_reader.StartFailed())
+			MakeConsoleDisabled(false);
+		else
+			ExecuteCommandEnd();
 		if (_vta.HasImages() && !_console_kill_requested && _exit_code == 0) {
 			// some apps like chafa just 'prints' image and exit successfully
 			// we're not keeping images with terminale history - so it will go away due to terminal reset
@@ -1353,7 +1375,7 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		if (_leader_pid != -1) {
 			//kill(_leader_pid, SIGKILL);
 			int status = 0;
-			if (waitpid(_leader_pid, &status, wait_exit ? 0 : WNOHANG) == _leader_pid) {
+			if (os_call_int(waitpid, _leader_pid, &status, wait_exit ? 0 : WNOHANG) == _leader_pid) {
 				_leader_pid = -1;
 				fprintf(stderr, "%s: exit status %d\n", __FUNCTION__, status);
 			}

@@ -69,20 +69,21 @@ void VTOutputReader::Start(int fd_out)
 		_fd_out = fd_out;
 		InterThreadLock itl;
 		_deactivated = false;
+		_start_failed = false;
 	}
 
 	if (_pipe[0] == -1) {
 		if (pipe_cloexec(_pipe)==-1) {
 			perror("VTOutputReader: pipe_cloexec 1");
 			_pipe[0] = _pipe[1] = -1;
-			Deactivate();
+			Deactivate(true);
 			return;
 		}
 	}
 
 	if (!WithThread::Start()) {
 		CheckedCloseFDPair(_pipe);
-		Deactivate();
+		Deactivate(true);
 	}
 }
 
@@ -96,6 +97,8 @@ void VTOutputReader::Stop()
 
 void VTOutputReader::KickAss()
 {
+	if (_pipe[1] == -1)
+		return;
 	char c = 0;
 	if (os_call_ssize(write, _pipe[1], (const void *)&c, sizeof(c)) != sizeof(c))
 		perror("VTOutputReader::Stop - write");
@@ -173,10 +176,12 @@ void *VTOutputReader::ThreadProc()
 	return NULL;
 }
 
-void VTOutputReader::Deactivate()
+void VTOutputReader::Deactivate(bool start_failed)
 {
 	// A reader that never started must wake the same waiter as EOF.
 	InterThreadLockAndWake itlw;
+	if (start_failed)
+		_start_failed = true;
 	_deactivated = true;
 }
 

@@ -52,7 +52,8 @@ public:
 	virtual ~VTOutputReader();
 	void Start(int fd_out = -1);
 	void Stop();
-	void Deactivate();
+	void Deactivate(bool start_failed = false);
+	bool StartFailed() const { return _start_failed; }
 	inline bool IsDeactivated() const { return _deactivated; }
 	void KickAss();
 
@@ -65,6 +66,7 @@ private:
 	int _fd_out, _pipe[2];
 	std::mutex _mutex;
 	bool _deactivated;
+	std::atomic<bool> _start_failed{false};
 
 	virtual void *ThreadProc();
 };

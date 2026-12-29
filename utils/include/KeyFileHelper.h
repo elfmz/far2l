@@ -70,6 +70,7 @@ protected:
 
 	struct stat _filestat {};
 	bool _loaded = false;
+	bool _load_failed = false;
 	bool _case_insensitive;
 
 public:

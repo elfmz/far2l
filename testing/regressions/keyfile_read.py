@@ -79,7 +79,29 @@ int main(int argc, char **argv){
     failRead=true;reads=sleeps=0;
     KeyFileReadHelper bad("settings.ini");
     expect(!bad.IsLoaded() && reads==1 && sleeps==0,"persistent read error is not retried");
-    failRead=false;retry=true;reads=sleeps=0;
+    // A caller can set a key without checking IsLoaded(). Neither explicit
+    // save nor destruction may replace an existing INI after a read error.
+    {
+        KeyFileHelper failed("settings.ini");
+        assert(!failed.IsLoaded());
+        failRead=false;
+        failed.SetString("Other","New","value");
+        expect(!failed.Save(),"save refused after a failed load");
+    }
+    expect(KeyFileReadHelper("settings.ini").GetString("Display","Title")=="value",
+           "failed load left existing settings intact");
+    for (auto path: {"missing.ini", "empty.ini"}) {
+        if (!strcmp(path,"empty.ini")) std::ofstream(path).close();
+        KeyFileHelper writable(path);
+        writable.SetString("Other","New","ok");
+        assert(writable.Save());
+        assert(KeyFileReadHelper(path).GetString("Other","New")=="ok");
+    }
+    // Explicit replacement (load=false) is still allowed.
+    KeyFileHelper replace("empty.ini",false);
+    replace.SetString("Replacement","Key","new");
+    assert(replace.Save());
+    retry=true;reads=sleeps=0;
     KeyFileHelper w("settings.ini");w.DisableAutoSave();
     retry=false;
     assert(w.GetString("Display","Title")=="fresh" && reads==3);

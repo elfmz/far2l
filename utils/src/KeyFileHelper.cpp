@@ -426,14 +426,20 @@ static inline mode_t MakeFileMode(struct stat &filestat)
 	return (filestat.st_mode | 0600) & 0777;
 }
 
-static bool LoadKeyFileContent(const std::string &filename, struct stat &filestat, std::string &content)
+static bool LoadKeyFileContent(const std::string &filename, struct stat &filestat,
+		std::string &content, bool *missing)
 {
 	for (size_t load_attempts = 0;; ++load_attempts) {
 		// Inspect the opened file, not a path that may change before open().
 		// O_NONBLOCK also keeps a misplaced FIFO from waiting for a writer.
 		FDScope fd(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
 		if (!fd.Valid()) {
-			if (errno != ENOENT)
+			if (errno == ENOENT) {
+				if (missing && !load_attempts) {
+					struct stat entry{};
+					*missing = lstat(filename.c_str(), &entry) == -1 && errno == ENOENT;
+				}
+			} else
 				fprintf(stderr, "%s: error=%d opening '%s'\n", __FUNCTION__, errno, filename.c_str());
 			return false;
 		}
@@ -472,10 +478,11 @@ static bool LoadKeyFileContent(const std::string &filename, struct stat &filesta
 }
 
 template <class ValuesProviderT>
-	static bool LoadKeyFile(const std::string &filename, struct stat &filestat, ValuesProviderT values_provider)
+	static bool LoadKeyFile(const std::string &filename, struct stat &filestat,
+			ValuesProviderT values_provider, bool *missing = nullptr)
 {
 	std::string content;
-	if (!LoadKeyFileContent(filename, filestat, content)) {
+	if (!LoadKeyFileContent(filename, filestat, content, missing)) {
 		return false;
 	}
 
@@ -558,6 +565,7 @@ KeyFileReadHelper::KeyFileReadHelper(const std::string &filename, const char *lo
 		return;
 	}
 
+	bool missing = false;
 	_loaded = LoadKeyFile(filename, _filestat,
 		[&] (const std::string &section_name)->KeyFileValues *
 		{
@@ -574,10 +582,11 @@ KeyFileReadHelper::KeyFileReadHelper(const std::string &filename, const char *lo
 			}
 
 			return nullptr;
-		}
+		}, &missing
 	);
 
 	if (!_loaded) {
+		_load_failed = !missing;
 		ZeroFill(_filestat);
 	}
 }
@@ -748,6 +757,10 @@ KeyFileHelper::~KeyFileHelper()
 static std::atomic<unsigned int> s_tmp_uniq{0};
 bool KeyFileHelper::Save(bool only_if_dirty)
 {
+	// Do not save an empty snapshot over settings we could not read.
+	// An absent file and an explicit load=false both allow creation.
+	if (_load_failed)
+		return false;
 	if (only_if_dirty && !_dirty)
 		return true;
 

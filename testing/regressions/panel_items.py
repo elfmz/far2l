@@ -28,22 +28,38 @@ struct TmpPanel {
 using HANDLE=void*;
 struct {PluginPanelItem *Items; int ItemsNumber;} CommonPanels[1];
 bool StartupOptCommonPanel=true;
-int fail, freed, lost;
+int fail, freed, lost, names;
 const wchar_t *GetMsg(int){return L"";}
 void FreePanelItems(PluginPanelItem *,int){++lost;}
 struct {
     int ModuleNumber=0;
     int Message(int,int,const wchar_t*,const wchar_t**,int,int){return 0;}
     bool GetDirList(const wchar_t*,FAR_FIND_DATA **items,int *count) {
-        static FAR_FIND_DATA rows[]={{L"one"},{L"two"}};
+        static FAR_FIND_DATA rows[2];
+        rows[0].lpwszFileName = L"one";
+        rows[1].lpwszFileName = L"two";
         *items=rows; *count=fail==4 ? 0 : 2;
         return fail!=1;
     }
-    void FreeDirList(FAR_FIND_DATA*,int){++freed;}
+    void FreeDirList(FAR_FIND_DATA *rows,int count) {
+        ++freed;
+        for (int i=0; i<count; ++i) rows[i].lpwszFileName = nullptr;
+    }
     void RestoreScreen(HANDLE){}
 } Info;
 void *resize(void *p,size_t n){ return fail==2 ? nullptr : realloc(p,n); }
-wchar_t *duplicate(const wchar_t *s){return fail==3 && !wcscmp(s,L"two") ? nullptr : wcsdup(s);}
+wchar_t *duplicate(const wchar_t *s) {
+    if (fail == 3 && !wcscmp(s,L"two")) return nullptr;
+    wchar_t *name = wcsdup(s);
+    if (name) ++names;
+    return name;
+}
+void releaseName(void *name) {
+    assert(name && names>0);
+    --names;
+    free(name);
+}
+#define free releaseName
 #define realloc resize
 #define wcsdup duplicate
 ''' + section(panel,'int TmpPanel::PutDirectoryContents(', 'int TmpPanel::PutOneFile(') +
@@ -57,12 +73,15 @@ int main(){
         bool result=p.PutDirectoryContents(L"directory");
         assert(result==(f==0 || f==4));
         p.CommitPutFiles(nullptr,result);
+        assert(names == (f == 0 ? 2 : 0));
         assert(!lost && freed==(f==1 ? 0 : 1));
         assert(p.TmpItemsNumber==(f==0 ? 3 : 1));
         assert(CommonPanels[0].Items==p.TmpPanelItem && CommonPanels[0].ItemsNumber==p.TmpItemsNumber);
         assert(!wcscmp(p.TmpPanelItem[0].FindData.lpwszFileName,L"original"));
     }
     for(int i=1;i<3;i++)free((void*)p.TmpPanelItem[i].FindData.lpwszFileName);
+#undef free
+    assert(names == 0);
     free(p.TmpPanelItem);
 }
 ''')

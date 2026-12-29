@@ -42,7 +42,8 @@ namespace Sudo
 		SUDO_CMD_FCHMOD,
 		SUDO_CMD_MKFIFO,
 		SUDO_CMD_MKNOD,
-		SUDO_CMD_LUTIMES
+		SUDO_CMD_LUTIMES,
+		SUDO_CMD_COPY_ACCESS_ACL
 	};
 
 	class BaseTransaction

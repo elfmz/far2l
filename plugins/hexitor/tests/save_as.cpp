@@ -59,7 +59,7 @@ static DWORD CALLBACK progress(LARGE_INTEGER total, LARGE_INTEGER copied, LARGE_
 	if (state.calls == 2 && state.action == Action::EditTarget)
 		put("target", "concurrent edit");
 	if (state.calls == 2 && state.action == Action::EditSource)
-		put("source", std::string(9000, 'b'));
+		put("source", std::string(132000, 'b'));
 	return PROGRESS_CONTINUE;
 }
 
@@ -83,7 +83,7 @@ static void check_source()
 	require(state.calls == 1 && contents("target") == "previous", "loop or replacement on EOF");
 
 	f.close();
-	put("source", std::string(9000, 'a'));
+	put("source", std::string(132000, 'a'));
 	require(f.open(L"source") == 0, "reopen source");
 	Progress rewrite{Action::EditSource};
 	require(f.save_as(L"target", {}, progress, &rewrite) == ESTALE, "published mixed source versions");
@@ -94,7 +94,7 @@ static void check_source()
 
 static void check_destination()
 {
-	const std::string source(9000, 'a');
+	const std::string source(132000, 'a');
 	put("source", source);
 	put("target", "previous");
 	fs::create_hard_link("target", "old-link");
@@ -121,7 +121,7 @@ static void check_destination()
 	require(getrlimit(RLIMIT_FSIZE, &limit) == 0, "read file size limit");
 	const auto previous_handler = std::signal(SIGXFSZ, SIG_IGN);
 	require(previous_handler != SIG_ERR, "ignore SIGXFSZ");
-	const struct rlimit small{5000, limit.rlim_max};
+	const struct rlimit small{70000, limit.rlim_max};
 	require(setrlimit(RLIMIT_FSIZE, &small) == 0, "limit output");
 	const DWORD error = f.save_as(L"target", {{1, 'X'}}, nullptr, nullptr);
 	require(setrlimit(RLIMIT_FSIZE, &limit) == 0, "restore limit");
@@ -154,13 +154,13 @@ static void check_destination()
 	require(!chmod("target", 0600), "set mode");
 	Progress copy{Action::Copy};
 	require(file::file_exist(L"target", approved), "renew approval");
-	require(f.save_as(L"target", {{0, 'x'}, {4095, 'y'}, {4096, 'z'}, {8999, '!'}}, progress, &copy, &approved) == 0,
+	require(f.save_as(L"target", {{0, 'x'}, {65535, 'y'}, {65536, 'z'}, {131999, '!'}}, progress, &copy, &approved) == 0,
 			"save edited copy");
 	std::string expected(source);
 	expected[0] = 'x';
-	expected[4095] = 'y';
-	expected[4096] = 'z';
-	expected[8999] = '!';
+	expected[65535] = 'y';
+	expected[65536] = 'z';
+	expected[131999] = '!';
 	require(contents("target") == expected && contents("source") == source, "bad output");
 	require(contents("old-link") == "previous", "modified other hard links");
 	struct stat st{};

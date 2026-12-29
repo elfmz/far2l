@@ -14,22 +14,28 @@ WINPORT_DECL(SetThreadPriority, BOOL, (int priority))
 	int policy;
 	pthread_t thread = pthread_self();
 
-	if (pthread_getschedparam(thread, &policy, &sched) < 0) {
+	if (int error = pthread_getschedparam(thread, &policy, &sched)) {
+		errno = error;
+		return FALSE;
+	}
+	const int min_priority = sched_get_priority_min(policy);
+	if (min_priority == -1)
+		return FALSE;
+	const int max_priority = sched_get_priority_max(policy);
+	if (max_priority == -1) {
 		return FALSE;
 	}
 	if (priority == THREAD_PRIORITY_IDLE) {
-		sched.sched_priority = sched_get_priority_min(policy);
+		sched.sched_priority = min_priority;
 	} else if (priority == THREAD_PRIORITY_HIGHEST) {
-		sched.sched_priority = sched_get_priority_max(policy);
+		sched.sched_priority = max_priority;
 	} else {
-		int min_priority = sched_get_priority_min(policy);
-		int max_priority = sched_get_priority_max(policy);
-		sched.sched_priority = (min_priority + (max_priority - min_priority) / 2);
+		sched.sched_priority = min_priority + (max_priority - min_priority) / 2;
 	}
-	if (pthread_setschedparam(thread, policy, &sched) < 0) {
+	if (int error = pthread_setschedparam(thread, policy, &sched)) {
+		errno = error;
 		return FALSE;
 	}
-
 	return TRUE;
 }
 

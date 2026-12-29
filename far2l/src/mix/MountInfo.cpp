@@ -227,7 +227,7 @@ MountInfo::MountInfo(bool for_location_menu)
 			for (auto &part : parts) {
 				Environment::UnescapeCLikeSequences(part);
 			}
-			if (parts.size() > 1 && StrStartsFrom(parts[1], "/")
+			if (parts.size() >= 3 && StrStartsFrom(parts[1], "/")
 				&& (!for_location_menu || !lme.Match(parts[1].c_str())))
 			{
 				bool multi_thread_friendly;
@@ -255,9 +255,6 @@ MountInfo::MountInfo(bool for_location_menu)
 
 				} else {
 					multi_thread_friendly = (parts[0] == "tmpfs" || parts[0] == "proc");
-				}
-				if (parts.size() == 1) {
-					parts.emplace_back();
 				}
 				_mountpoints->emplace_back(Mountpoint{
 					parts[1],
@@ -358,17 +355,26 @@ const std::vector<Mountpoint> &MountInfo::Enum() const
 	return *_mountpoints;
 }
 
+static const Mountpoint *FindMount(const Mountpoints &mounts, const std::string &path)
+{
+	const Mountpoint *best = nullptr;
+	for (const auto &mount : mounts) {
+		const auto n = mount.path.size();
+		if (!n || (best && n <= best->path.size()) || !StrStartsFrom(path, mount.path.c_str()))
+			continue;
+		// A mount at /data does not own its sibling /database.
+		if (n == path.size() || mount.path.back() == '/' || path[n] == '/')
+			best = &mount;
+	}
+	return best;
+}
+
 std::string MountInfo::GetFileSystem(const std::string &path) const
 {
 	std::string out;
 #ifndef __HAIKU__
-	size_t longest_match = 0;
-	for (const auto &it : *_mountpoints) {
-		if (it.path.size() > longest_match && StrStartsFrom(path, it.path.c_str())) {
-			longest_match = it.path.size();
-			out = it.filesystem;
-		}
-	}
+	if (const auto *mount = FindMount(*_mountpoints, path))
+		out = mount->filesystem;
 
 	if (out.empty()) {
 		struct statfs sfs{};
@@ -402,18 +408,10 @@ std::string MountInfo::GetFileSystem(const std::string &path) const
 
 std::string MountInfo::GetFileSystemMountPoint(const wchar_t *lpwsz_path) const
 {
-	std::string out;
-	size_t longest_match = 0;
 	FARString str_real_path;
 	ConvertNameToReal(lpwsz_path, str_real_path);
-	const std::string &path = Wide2MB( str_real_path.CPtr() );
-	for (const auto &it : *_mountpoints) {
-		if (it.path.size() > longest_match && StrStartsFrom(path, it.path.c_str())) {
-			longest_match = it.path.size();
-			out = it.path;
-		}
-	}
-	return out;
+	const auto *mount = FindMount(*_mountpoints, Wide2MB(str_real_path.CPtr()));
+	return mount ? mount->path : std::string();
 }
 
 bool MountInfo::IsMultiThreadFriendly(const std::string &path) const
@@ -422,13 +420,6 @@ bool MountInfo::IsMultiThreadFriendly(const std::string &path) const
 		return (_mtfs == 'e' || _mtfs == 'E');
 	}
 
-	bool out = true;
-	size_t longest_match = 0;
-	for (const auto &it : *_mountpoints) {
-		if (it.path.size() > longest_match && StrStartsFrom(path, it.path.c_str())) {
-			longest_match = it.path.size();
-			out = it.multi_thread_friendly;
-		}
-	}
-	return out;
+	const auto *mount = FindMount(*_mountpoints, path);
+	return !mount || mount->multi_thread_friendly;
 }

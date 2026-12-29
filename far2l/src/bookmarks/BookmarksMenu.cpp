@@ -136,7 +136,14 @@ static BookmarkEditResult EditBookmark(int index, const BookmarkList &bookmarks,
 			? BookmarkEditResult::Saved : BookmarkEditResult::Failed;
 }
 
-static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::optional<int> editPosition = {})
+struct BookmarkPickerResult
+{
+	int position;
+	bool refresh = false;
+};
+
+static BookmarkPickerResult RunBookmarkPicker(int index, const BookmarkList &bookmarks,
+		std::optional<int> editPosition = {})
 {
 	FARString title;
 	title.Format(L"%ls (%d)", Msg::BookmarksTitle.CPtr(), index);
@@ -163,7 +170,7 @@ static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::opti
 
 	if (!editPosition) {
 		menu.Process();
-		return menu.Modal::GetExitCode();
+		return {menu.Modal::GetExitCode()};
 	}
 
 	menu.Show();
@@ -180,13 +187,13 @@ static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::opti
 			case KEY_NUMPAD0:
 			case KEY_CTRLN:
 				if (const auto saved = CtrlObject->Cp()->ActivePanel->SaveShortcutFolder(index))
-					return *saved;
+					return {*saved, true};
 				Message(MSG_WARNING, 1, Msg::Error, Msg::BookmarkUpdateFailed, Msg::Ok);
 				break;
 
 			case KEY_F4:
 				if (EditBookmark(index, bookmarks, selected) != BookmarkEditResult::Cancelled)
-					return selected;
+					return {selected, true};
 				break;
 
 			case KEY_DEL:
@@ -195,7 +202,7 @@ static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::opti
 					auto updated = bookmarks;
 					updated.erase(updated.begin() + selected);
 					SaveBookmarkChanges(index, bookmarks, updated);
-					return selected;
+					return {selected, true};
 				}
 				break;
 
@@ -207,7 +214,7 @@ static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::opti
 				if (other >= 0 && other < count) {
 					auto updated = bookmarks;
 					std::swap(updated[selected], updated[other]);
-					return SaveBookmarkChanges(index, bookmarks, updated) ? other : selected;
+					return {SaveBookmarkChanges(index, bookmarks, updated) ? other : selected, true};
 				}
 				break;
 			}
@@ -217,7 +224,7 @@ static int RunBookmarkPicker(int index, const BookmarkList &bookmarks, std::opti
 				break;
 		}
 	}
-	return -1;
+	return {menu.Modal::GetExitCode()};
 }
 
 BookmarkSelection SelectBookmark(int index, Bookmark &bookmark)
@@ -226,7 +233,7 @@ BookmarkSelection SelectBookmark(int index, Bookmark &bookmark)
 	if (bookmarks.empty())
 		return BookmarkSelection::Empty;
 
-	const int selected = bookmarks.size() == 1 ? 0 : RunBookmarkPicker(index, bookmarks);
+	const int selected = bookmarks.size() == 1 ? 0 : RunBookmarkPicker(index, bookmarks).position;
 	if (selected < 0)
 		return BookmarkSelection::Cancelled;
 
@@ -239,10 +246,15 @@ BookmarkSelection SelectBookmark(int index, Bookmark &bookmark)
 	return BookmarkSelection::Selected;
 }
 
-static void ManageBookmarks(int index)
+static Bookmark ManageBookmarks(int index)
 {
-	for (int selected = 0; selected >= 0;)
-		selected = RunBookmarkPicker(index, Bookmarks().Get(index), selected);
+	for (int selected = 0;;) {
+		auto bookmarks = Bookmarks().Get(index);
+		const auto result = RunBookmarkPicker(index, bookmarks, selected);
+		if (!result.refresh)
+			return result.position >= 0 && !bookmarks.empty() ? std::move(bookmarks[result.position]) : Bookmark{};
+		selected = result.position;
+	}
 }
 
 bool DeleteBookmark(int index, const BookmarkList &bookmarks)
@@ -254,7 +266,7 @@ bool DeleteBookmark(int index, const BookmarkList &bookmarks)
 	return true;
 }
 
-static int RunBookmarksMenu(int pos, int &choice)
+static int RunBookmarksMenu(int pos, Bookmark &choice)
 {
 	Bookmarks bookmarks;
 	VMenu menu(Msg::BookmarksTitle, nullptr, 0, ScrY - 4);
@@ -346,16 +358,28 @@ static int RunBookmarksMenu(int pos, int &choice)
 		}
 	}
 
-	choice = menu.Modal::GetExitCode();
+	const int index = menu.Modal::GetExitCode();
+	if (index < 0)
+		return -1;
+
+	auto entries = bookmarks.Get(index);
+	if (entries.size() > 1) {
+		choice = ManageBookmarks(index);
+		if (choice.Empty())
+			return index;
+	} else if (!entries.empty()) {
+		choice = std::move(entries.front());
+	}
 	return -1;
 }
 
 void ShowBookmarksMenu(int pos)
 {
-	int choice = -1;
+	Bookmark choice;
 	while (pos >= 0)
 		pos = RunBookmarksMenu(pos, choice);
 
-	if (choice >= 0)
+	choice.Path = choice.ExpandedPath();
+	if (!choice.Empty())
 		CtrlObject->Cp()->ActivePanel->ExecShortcutFolder(choice);
 }

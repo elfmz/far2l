@@ -163,7 +163,6 @@ public:
 
 private:
 	int ChangeDiskMenu(int Pos, int FirstCall);
-	bool ExecShortcutFolder(Bookmark &bookmark);
 	int DisconnectDrive(PanelMenuItem *item, VMenu &ChDisk);
 	void FastFindShow(int FindX, int FindY);
 	void FastFindProcessName(Edit *FindEdit, const wchar_t *Src, FARString &strLastName, FARString &strName);
@@ -331,6 +330,7 @@ public:
 	virtual const void *GetItem(int) { return nullptr; };
 
 	bool ExecShortcutFolder(int Pos);
+	bool ExecShortcutFolder(Bookmark &bookmark);
 	std::optional<int> SaveShortcutFolder(int Pos, const Bookmark *displayed = nullptr);
 
 	static void EndDrag();

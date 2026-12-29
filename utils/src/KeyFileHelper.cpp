@@ -748,15 +748,20 @@ bool KeyFileHelper::Save(bool only_if_dirty)
 	if (only_if_dirty && !_dirty)
 		return true;
 
-	std::string tmp = _filename;
-	unsigned int  tmp_uniq = ++s_tmp_uniq;
-	tmp+= StrPrintf(".%u-%u", getpid(), tmp_uniq);
-	try {
-		FDScope fd(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, MakeFileMode(_filestat));
-		if (!fd.Valid()) {
-			throw std::runtime_error("create file failed");
-		}
+	std::string tmp;
+	FDScope fd;
+	for (unsigned int attempt = 0; attempt < 32; ++attempt) {
+		tmp = _filename + StrPrintf(".%u-%u", (unsigned int)getpid(), ++s_tmp_uniq);
+		fd = FDScope(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, MakeFileMode(_filestat)).Detach();
+		if (fd.Valid() || errno != EEXIST)
+			break;
+	}
+	if (!fd.Valid()) {
+		fprintf(stderr, "KeyFileHelper::Save: errno=%u creating '%s'\n", errno, tmp.c_str());
+		return false;
+	}
 
+	try {
 		std::string content;
 		KFEscaping esc;
 		for (const auto &si : _kf.Enumeration()) {
@@ -788,14 +793,17 @@ bool KeyFileHelper::Save(bool only_if_dirty)
 		if (os_call_int(fsync, (int)fd) == -1) {
 			throw std::runtime_error("sync file failed");
 		}
+		if (close(fd.Detach()) == -1) {
+			throw std::runtime_error("close file failed");
+		}
 
 	} catch (std::exception &e) {
 		fprintf(stderr,
 			"KeyFileHelper::Save: exception '%s' errno=%u while saving '%s'\n",
 				e.what(), errno, tmp.c_str());
 
-		if (os_call_int(remove, tmp.c_str()) == -1) {
-			perror("remove");
+		if (os_call_int(unlink, tmp.c_str()) == -1) {
+			perror("unlink");
 		}
 		return false;
 	}
@@ -804,8 +812,8 @@ bool KeyFileHelper::Save(bool only_if_dirty)
 		fprintf(stderr,
 			"KeyFileHelper::Save: errno=%u while renaming '%s' -> '%s'\n",
 				errno, tmp.c_str(), _filename.c_str());
-		if (os_call_int(remove, tmp.c_str()) == -1) {
-			perror("remove");
+		if (os_call_int(unlink, tmp.c_str()) == -1) {
+			perror("unlink");
 		}
 		return false;
 	}

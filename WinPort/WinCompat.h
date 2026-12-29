@@ -1179,8 +1179,16 @@ typedef void *HKL;
 #define NO_ERROR                         0L
 #define ERROR_SUCCESS                    0L
 
+#ifdef EBADE
 #define ERROR_BAD_NET_RESP               EBADE
+#else
+#define ERROR_BAD_NET_RESP               EPROTO
+#endif
+#ifdef EBADRQC
 #define ERROR_BAD_DRIVER_LEVEL           EBADRQC
+#else
+#define ERROR_BAD_DRIVER_LEVEL           EINVAL
+#endif
 #define ERROR_TIMEOUT                    ETIME
 #define ERROR_NO_MORE_ITEMS              ENODATA
 #define ERROR_MORE_DATA                  EMSGSIZE

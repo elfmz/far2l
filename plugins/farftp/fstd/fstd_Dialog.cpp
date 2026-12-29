@@ -51,8 +51,11 @@ int FP_Dialog::SetText(int num, LPCSTR str, int sz) const
 LPCSTR FP_Dialog::GetText(int num) const
 {
 	static char buff[FAR_MAX_DLGITEM];
-	FarDialogItemData dd = {sizeof(buff) - 1, buff};
-	buff[FP_Info->SendDlgMessage(Handle, DM_GETTEXT, num, (LONG_PTR)&dd)] = 0;
+	// Keep the pointer out of a statically relocated, packed FarDialogItemData.
+	const int length = GetText(num, buff, sizeof(buff) - 1);
+	if (length < 0)
+		buff[0] = 0;
+	buff[sizeof(buff) - 1] = 0;
 	return buff;
 }
 
@@ -62,7 +65,7 @@ int FP_Dialog::GetText(int num, char *buff, int bSz) const
 	int rc;
 	rc = (int)FP_Info->SendDlgMessage(Handle, DM_GETTEXT, num, (LONG_PTR)&dd);
 
-	if (rc < bSz)
+	if (rc >= 0 && rc < bSz)
 		buff[rc] = 0;
 
 	return rc;

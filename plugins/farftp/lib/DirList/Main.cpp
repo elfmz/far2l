@@ -1,4 +1,5 @@
 #include <all_far.h>
+#include <cstddef>
 
 #include "Int.h"
 
@@ -229,7 +230,23 @@ BOOL is_unix_start(char *s, int len, int *off)
 }
 
 //------------------------------------------------------------------------
-static FTPType ListingTypes[] = {
+// FTPType is a packed ABI record starting with a 32-bit BOOL. Align the
+// relocations in our table without changing what GetType returns to callers.
+struct alignas(void *) ListingEntry
+{
+	DWORD padding;
+	FTPType type;
+
+	constexpr ListingEntry(BOOL detectable, LPCSTR name, LPCSTR description,
+			decltype(FTPType::Parser) parser, decltype(FTPType::PWDParse) pwd)
+		: padding(0), type{detectable, name, description, parser, pwd}
+	{}
+};
+
+static_assert((offsetof(ListingEntry, type) + offsetof(FTPType, TypeName)) % alignof(void *) == 0,
+		"Unaligned parser pointer in listing table");
+
+static ListingEntry ListingTypes[] = {
 		/* 0*/ {TRUE, "Unix   ", "Classic unix listing", idPRParceUnix, NULL},
 		/* 1*/ {TRUE, "Windows", "DIR-like listing", idPRParceDos, NULL},
 		/* 2*/ {TRUE, "VMS    ", "VMS system", idPRParceVMS, idDirPRParceVMS},
@@ -326,7 +343,8 @@ WORD WINAPI idPRSDetectString(FTPServerInfo *const Server, char *ListingString, 
 	for (n = 0; n < ARRAYSIZE(ListingTypes); n++) {
 		StrCpy(tmp, ListingString, ListingLength + 1);
 
-		if (ListingTypes[n].Detectable && ListingTypes[n].Parser(Server, &fi, tmp, ListingLength)) {
+		const auto &type = ListingTypes[n].type;
+		if (type.Detectable && type.Parser(Server, &fi, tmp, ListingLength)) {
 			Log(("DETECT: by contents [%s] to %d", ListingString, n));
 			delete[] tmp;
 			return n;
@@ -353,7 +371,7 @@ WORD WINAPI idPRSTypesCount(void)
 
 FTPType *WINAPI idPRSTypeGet(WORD Index)
 {
-	return Index < ARRAYSIZE(ListingTypes) ? (&ListingTypes[Index]) : NULL;
+	return Index < ARRAYSIZE(ListingTypes) ? &ListingTypes[Index].type : NULL;
 }
 
 // ------------------------------------------------------------------------

@@ -1,64 +1,62 @@
-"""Exercise text and custom formats using an in-memory key file."""
-from native_test import ROOT, check, section
+"""Close and reopen the file clipboard in a disposable cache directory."""
+from native_test import ROOT, check
 
-backend = 'WinPort/src/Backend/'
 api = (ROOT / 'WinPort/src/APIClipboard.cpp').read_text()
-
 check('File clipboard Unicode format availability', r'''
 #include <cassert>
-#include <csignal>
-#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <atomic>
-#include <sstream>
+#include <sys/stat.h>
 #include <utils.h>
-#include "WinPort/WinPort.h"
-#include "WinPort/src/Backend/Backend.h"
-#include <UtfConvert.hpp>
+#include "WinPort/src/Backend/FSClipboardBackend.cpp"
 #include "utils/src/base64.cpp"
-void Panic(const char*,...) noexcept {abort();}
-std::string ToPrefixedHex(uint64_t v,const char*){return std::to_string(v);}
-void MB2Wide(const char* ptr,size_t n,std::wstring &dst,bool){dst.assign(ptr,ptr+n);}
-void QuoteCmdArgIfNeed(std::string&) {}
-''' + api[api.index('static IClipboardBackend'):]+r'''
-struct FSClipboardBackend {
-    struct Store {
-        std::map<std::string,std::string> vals;
-        std::string GetString(const char*,const std::string &key){return vals[key];}
-        void SetString(const char*,const std::string &key,const char* val){vals[key]=val;}
-        void RemoveSection(const char*){vals.clear();}
-    } store, *_kfh=&store;
-    void OnClipboardEmpty();
-    bool OnClipboardIsFormatAvailable(UINT);
-    void* OnClipboardSetData(UINT,void*);
-    void* OnClipboardGetData(UINT);
-};
-''' + section(backend+'FSClipboardBackend.cpp', 'void FSClipboardBackend::OnClipboardEmpty',
-              'UINT FSClipboardBackend::OnClipboardRegisterFormat') + r'''
-int main(){
-    signal(SIGPIPE,SIG_IGN); // FarAppMain
-    int errors=0;
-    void* wide=ClipboardAllocFromZeroTerminatedString(L"abc");
-    void* text=ClipboardAllocFromZeroTerminatedString("abc");
+#include "utils/src/KeyFileHelper.cpp"
+#include "utils/src/ScopeHelpers.cpp"
+#include "utils/src/StrPrintf.cpp"
+#include "utils/src/WideMB.cpp"
+#include "utils/src/IntStrConv.cpp"
+#include "utils/src/FcntlHelpers.cpp"
+#include "utils/src/utils.cpp"
+#include "utils/src/SharedResource.cpp"
+
+void Panic(const char*, ...) noexcept { std::abort(); }
+std::string InMyCache(const char *path, bool) { return path; }
+''' + api[api.index('static IClipboardBackend'):] + r'''
+int main()
+{
+    assert(mkdir("sr", 0700) == 0);
+    assert(mkdir("sr/fsclip", 0700) == 0);
     FSClipboardBackend fs;
-    for(UINT fmt:{CF_UNICODETEXT,CF_TEXT}) {
-        fs.OnClipboardEmpty();
-        assert(!fs.OnClipboardIsFormatAvailable(CF_UNICODETEXT));
-        assert(fs.OnClipboardSetData(fmt,fmt==CF_TEXT?text:wide));
-        if(!fs.OnClipboardIsFormatAvailable(CF_UNICODETEXT)) ++errors;
-        assert(fs.OnClipboardIsFormatAvailable(CF_TEXT));
-        auto data=fs.OnClipboardGetData(CF_UNICODETEXT);
-        assert(data && !wcscmp((wchar_t*)data,L"abc"));
-        WINPORT(ClipboardFree)(data);
+    WinPortClipboard_SetBackend(&fs);
+    for (UINT format : {CF_UNICODETEXT, CF_TEXT}) {
+        assert(WINPORT(OpenClipboard)(nullptr));
+        assert(WINPORT(EmptyClipboard)());
+        assert(!WINPORT(IsClipboardFormatAvailable)(CF_UNICODETEXT));
+        void *data = format == CF_TEXT
+            ? ClipboardAllocFromZeroTerminatedString(u8"тест")
+            : ClipboardAllocFromZeroTerminatedString(L"тест");
+        assert(data && WINPORT(SetClipboardData)(format, data));
+        assert(WINPORT(CloseClipboard)());
+
+        assert(WINPORT(OpenClipboard)(nullptr));
+        assert(WINPORT(IsClipboardFormatAvailable)(CF_TEXT));
+        assert(WINPORT(IsClipboardFormatAvailable)(CF_UNICODETEXT));
+        auto text = static_cast<const wchar_t *>(WINPORT(GetClipboardData)(CF_UNICODETEXT));
+        assert(text && !wcscmp(text, L"тест"));
+        assert(WINPORT(CloseClipboard)());
     }
-    fs.OnClipboardEmpty();
-    assert(fs.OnClipboardSetData(0xc010,text));
-    assert(fs.OnClipboardIsFormatAvailable(0xc010) && !fs.OnClipboardIsFormatAvailable(CF_TEXT));
-    WINPORT(ClipboardFree)(wide);
-    WINPORT(ClipboardFree)(text);
-    assert(!errors && s_pending_clipboard_allocations == 0);
+    assert(WINPORT(OpenClipboard)(nullptr));
+    assert(WINPORT(EmptyClipboard)());
+    auto custom = ClipboardAllocFromZeroTerminatedString(u8"тест");
+    assert(WINPORT(SetClipboardData)(0xc010, custom));
+    assert(WINPORT(IsClipboardFormatAvailable)(0xc010));
+    assert(!WINPORT(IsClipboardFormatAvailable)(CF_TEXT));
+    assert(WINPORT(CloseClipboard)());
+    WinPortClipboard_SetBackend(nullptr);
+    assert(s_pending_clipboard_allocations == 0);
 }
 ''')

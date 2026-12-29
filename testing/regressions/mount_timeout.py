@@ -25,13 +25,14 @@ check('Late capacity results after menu timeout', r'''
 #include "far2l/src/mix/MountInfo.h"
 
 // Dispatch the same worker body synchronously before or after the constructor deadline.
-static bool delayed=false;
+static bool delayed=false, failStart=false;
 class Threaded {
     static inline std::vector<Threaded*> pending;
 public:
     virtual ~Threaded()=default;
     virtual void* ThreadProc()=0;
     bool StartThread(bool){
+        if(failStart) return false;
         if(delayed)pending.push_back(this);
         else {ThreadProc();delete this;}
         return true;
@@ -67,13 +68,22 @@ int main(int argc,char** argv){
     assert(!chdir(argv[1]));
     std::ofstream("fixture")<<"tmpfs / rootfs\nremote /data nfs\ntmpfs /data/app tmpfs\n";
     int errors=0;
+    // A failed launch must balance its pending count before the next menu.
+    failStart=true;
+    MountInfo failed(true);
+    assert(failed.Enum().size()==3 && s_mount_info_threads.load()==0);
+    for(const auto &mount : failed.Enum()) assert(mount.bad && !mount.total);
+    failStart=false;
     MountInfo fast(true);
     assert(!fast.Enum()[0].bad && fast.Enum()[0].total==12*1024);
     delayed=true;
     MountInfo slow(true);
-    assert(slow.Enum()[0].bad);
+    assert(slow.Enum()[0].bad && s_mount_info_threads.load()==3);
     Threaded::complete();
-    if(!slow.Enum()[0].bad || slow.Enum()[0].total)++errors;
+    assert(s_mount_info_threads.load()==0);
+    for(const auto &mount : slow.Enum()) {
+        if(!mount.bad || mount.total || mount.free_ || mount.avail) ++errors;
+    }
     std::cerr<<"Incorrect mount results: "<<errors<<std::endl;
     assert(!errors);
 }

@@ -24,7 +24,7 @@ void ToolExec::KillAndWait()
 	}
 }
 
-ToolExec::ToolExec(volatile bool *cancel)
+ToolExec::ToolExec(const std::atomic<bool> *cancel)
 	:
 	_cancel(cancel)
 {
@@ -130,17 +130,19 @@ VOID ToolExec::sCallback(VOID *Context)
 
 bool FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string &size_str, const char *pkg, const char *info_fmt, ...)
 {
-	if (Start() && !Wait(COMMAND_TIMEOUT_BEFORE_MESSAGE)) {
-		if (_cancel) { // Quick View: dont show any UI, seamless cancellation by navigation to another file
-			do {
-				if (*_cancel) {
-					KillAndWait();
-					return false;
-				}
-			} while (!Wait(COMMAND_TIMEOUT_CHECK_CANCEL));
-			return true;
+	if (!Start()) return false;
+	if (_cancel) {
+		// Quick View runs on the background worker and must not open dialogs.
+		while (!Wait(COMMAND_TIMEOUT_CHECK_CANCEL)) {
+			if (*_cancel) {
+				KillAndWait();
+				return false;
+			}
 		}
+		return !*_cancel && ExecError() == 0;
+	}
 
+	if (!Wait(COMMAND_TIMEOUT_BEFORE_MESSAGE)) {
 		// Full View: progress UI on long processing allowing to cancel processing skipping current file or show extra info
 		va_list args;
 		va_start(args, info_fmt);
@@ -158,8 +160,9 @@ bool FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string 
 			return false;
 		}
 	}
-	if (ExecError() != 0) {
-		ErrorDialog(pkg, ExecError());
+	if (const int error = ExecError()) {
+		ErrorDialog(pkg, error);
+		return false;
 	}
 	return true;
 }
@@ -168,6 +171,7 @@ void *ToolExec::ThreadProc()
 {
 	void *out = ExecAsync::ThreadProc();
 	_exited = true;
+	if (_cancel) return out;
 	DWORD dw;
 	INPUT_RECORD ir{CALLBACK_EVENT, {}};
 	ir.Event.CallbackEvent.Function = sCallback;

@@ -596,7 +596,7 @@ std::unordered_set<std::string> ImageView::GetSelection() const
 	return out;
 }
 
-ImageOpResult ImageView::Setup(SMALL_RECT &rc, volatile bool *cancel)
+ImageOpResult ImageView::Setup(SMALL_RECT &rc, const std::atomic<bool> *cancel)
 {
 	_cancel = cancel;
 	_pos.X = rc.Left;
@@ -802,7 +802,7 @@ void ImageView::RunProcessingCommand()
 		memcpy(image_data.data(), _orig_image.Ptr(0, 0), image_data.size());
 		cmd_exec.Stdin(image_data);
 		if (cmd_exec.Run(_render_file, _file_size_str, "", "Running custom command")) {
-			if (cmd_exec.ExitCode() != 0) {
+			if (cmd_exec.ExitSignal() != 0 || cmd_exec.ExitCode() != 0) {
 				ShowError({g_settings.Msg(M_CMD_FAILED)});
 			} else {
 				image_data.clear();

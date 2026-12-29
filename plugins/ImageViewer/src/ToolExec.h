@@ -8,12 +8,12 @@
 class ToolExec : public ExecAsync
 {
 	std::atomic<bool> _exited{false};
-	volatile bool *_cancel{nullptr};
+	const std::atomic<bool> *_cancel{nullptr};
 
 	void KillAndWait();
 
 public:
-	ToolExec(volatile bool *cancel);
+	ToolExec(const std::atomic<bool> *cancel);
 	void ErrorDialog(const char *pkg, int err);
 	void InfoDialog(const char *pkg);
 	bool ProgressDialog(const std::string &file, const std::string &size_str, const char *pkg, const std::string &info);

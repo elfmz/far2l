@@ -1,5 +1,6 @@
 #include "StagedFile.h"
 #include "FileVersion.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,8 @@
 #include <vector>
 #elif defined(__APPLE__)
 #include <copyfile.h>
+#elif defined(__FreeBSD__)
+#include <sys/acl.h>
 #endif
 
 ApprovedDestination ApprovedDestination::Version(const struct stat &s)
@@ -25,7 +28,7 @@ bool ApprovedDestination::CaptureRegularFile(std::string &path, struct stat &tar
 	if (io.stat_entry(path.c_str(), &target) != 0)
 		return errno == ENOENT;
 	if (S_ISLNK(target.st_mode)) {
-		std::unique_ptr<char, decltype(&free)> resolved(realpath(path.c_str(), nullptr), &free);
+		std::unique_ptr<char, decltype(&free)> resolved(io.resolve(path.c_str(), nullptr), &free);
 		if (!resolved)
 			return false;
 		path.assign(resolved.get());
@@ -120,6 +123,51 @@ StagedFile::~StagedFile()
 	errno = error;
 }
 
+// Operate on the descriptors already opened for this save. An ACL failure
+// must abort replacement rather than dropping a named access restriction.
+int CopyAccessACL(int source, int destination)
+{
+#if defined(__APPLE__)
+	return fcopyfile(source, destination, nullptr, COPYFILE_ACL);
+#elif defined(__linux__)
+	const char *key = "system.posix_acl_access";
+	const auto size = fgetxattr(source, key, nullptr, 0);
+	if (size >= 0) {
+		std::vector<char> acl(size);
+		if (fgetxattr(source, key, acl.data(), acl.size()) != size)
+			return -1;
+		return fsetxattr(destination, key, acl.data(), acl.size(), 0);
+	}
+	if (errno == ENODATA) {
+		if (fgetxattr(destination, key, nullptr, 0) >= 0)
+			return fremovexattr(destination, key);
+		if (errno == ENODATA)
+			return 0;
+	}
+	return errno == ENOTSUP ? 0 : -1;
+#elif defined(__FreeBSD__)
+	const int nfs4 = fpathconf(source, _PC_ACL_NFS4);
+	if (nfs4 < 0 && errno != EINVAL)
+		return -1;
+	if (nfs4 <= 0) {
+		const int extended = fpathconf(source, _PC_ACL_EXTENDED);
+		if (extended <= 0)
+			return extended == 0 || errno == EINVAL ? 0 : -1;
+	}
+	const acl_type_t type = nfs4 > 0 ? ACL_TYPE_NFS4 : ACL_TYPE_ACCESS;
+	acl_t acl = acl_get_fd_np(source, type);
+	if (!acl)
+		return -1;
+	const int result = acl_set_fd_np(destination, acl, type);
+	const int error = errno;
+	acl_free(acl);
+	errno = error;
+	return result;
+#else
+	return 0;
+#endif
+}
+
 // A replacement must not silently broaden access or change ownership.
 static bool PreserveAccess(const std::string &from, const std::string &to,
 		const struct stat &original, const StageIO &io)
@@ -141,25 +189,17 @@ static bool PreserveAccess(const std::string &from, const std::string &to,
 		return false;
 	if (io.set_mode(fd, original.st_mode & 0777) != 0)
 		return false;
-#if defined(__APPLE__)
-	CloseFD input{io.open_file(from.c_str(), O_RDONLY | flags, 0)};
-	if (input.value < 0 || fcopyfile(input.value, fd, nullptr, COPYFILE_ACL) != 0)
+	// The existing target may be writable but not readable.
+	CloseFD input{io.open_file(from.c_str(), O_WRONLY | flags, 0)};
+	if (input.value == -1)
 		return false;
-#elif defined(__linux__)
-	const char *key = "system.posix_acl_access";
-	const auto size = lgetxattr(from.c_str(), key, nullptr, 0);
-	if (size >= 0) {
-		std::vector<char> acl(size);
-		if (lgetxattr(from.c_str(), key, acl.data(), acl.size()) != size
-				|| fsetxattr(fd, key, acl.data(), acl.size(), 0) != 0)
-			return false;
-	} else if (errno == ENODATA) {
-		if (fremovexattr(fd, key) != 0 && errno != ENODATA)
-			return false;
-	} else if (errno != ENOTSUP) {
+	struct stat inspected{};
+	if (fstat(input.value, &inspected) != 0 || !SameFileVersion(inspected, original)) {
+		errno = ESTALE;
 		return false;
 	}
-#endif
+	if (io.copy_acl(input.value, fd) != 0)
+		return false;
 	if ((original.st_uid != staged.st_uid || original.st_gid != staged.st_gid)
 			&& io.set_owner(to.c_str(), original.st_uid, original.st_gid) != 0)
 		return false;
@@ -167,27 +207,67 @@ static bool PreserveAccess(const std::string &from, const std::string &to,
 	return close(fd) == 0;
 }
 
-// Some filesystems have neither exclusive rename nor hard links. Reserve the
-// absent name first, then replace only our own unchanged, empty reservation.
-static bool ReserveAndRename(const std::string &from, const std::string &to, const StageIO &io = {})
+// On filesystems without an exclusive rename or hard links, write only to
+// a descriptor created with O_EXCL. Never rename over a checked placeholder.
+static bool CopyExclusive(const std::string &from, const std::string &to, const StageIO &io)
 {
-	const int fd = io.open_file(to.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
-	if (fd == -1)
+	const int input = io.open_file(from.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
+	if (input == -1)
 		return false;
-	struct stat st{};
-	const bool captured = fstat(fd, &st) == 0;
-	const int closed = close(fd);
-	if (!captured)
+	struct stat source{};
+	if (fstat(input, &source) != 0 || !S_ISREG(source.st_mode)) {
+		close(input);
 		return false;
-	const auto reservation = ApprovedDestination::Version(st);
-	if (closed == 0 && reservation.Matches(to, io) && io.rename_entry(from.c_str(), to.c_str()) == 0)
-		return true;
-
-	const int error = errno;
-	if (reservation.Matches(to, io))
+	}
+	const int output = io.open_file(to.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, source.st_mode & 0777);
+	if (output == -1) {
+		const int error = errno;
+		close(input);
+		errno = error;
+		return false;
+	}
+	int error = 0;
+	char buffer[16384];
+	off_t remaining = source.st_size;
+	while (remaining > 0 && !error) {
+		const ssize_t count = read(input, buffer, std::min<off_t>(remaining, sizeof(buffer)));
+		if (count < 0 && errno == EINTR)
+			continue;
+		if (count <= 0) {
+			error = count == 0 ? EIO : errno;
+			break;
+		}
+		for (ssize_t offset = 0; offset < count;) {
+			const auto written = write(output, buffer + offset, count - offset);
+			if (written < 0 && errno == EINTR)
+				continue;
+			if (written <= 0) {
+				error = written == 0 ? EIO : errno;
+				break;
+			}
+			offset+= written;
+		}
+		remaining-= count;
+	}
+	close(input);
+	if (!error && fsync(output) != 0)
+		error = errno;
+	struct stat created{};
+	const bool known = fstat(output, &created) == 0;
+	if (!known && !error)
+		error = errno;
+	if (close(output) != 0 && !error)
+		error = errno;
+	if (!known || !ApprovedDestination::Version(created).Matches(to, io)) {
+		errno = error ? error : ESTALE;
+		return false;
+	}
+	if (error || created.st_size != source.st_size) {
 		io.unlink_entry(to.c_str());
-	errno = error;
-	return false;
+		errno = error ? error : EIO;
+		return false;
+	}
+	return true;
 }
 
 static int RenameWithFlags(const char *from, const char *to, bool exchange)
@@ -208,7 +288,8 @@ static bool Unsupported(const StageIO &io)
 		|| (io.make_private_dir && (errno == EPERM || errno == EACCES));
 }
 
-static bool InstallExclusive(const std::string &from, const std::string &to, const StageIO &io)
+static bool InstallExclusive(const std::string &from, const std::string &to, const StageIO &io,
+		bool *copied = nullptr)
 {
 	if (RenameWithFlags(from.c_str(), to.c_str(), false) == 0)
 		return true;
@@ -220,7 +301,11 @@ static bool InstallExclusive(const std::string &from, const std::string &to, con
 	}
 	if (errno != ENOTSUP && errno != ENOSYS && errno != EPERM)
 		return false;
-	return ReserveAndRename(from, to, io);
+	// Do not copy a displaced file back with different metadata on rollback.
+	if (!copied || !CopyExclusive(from, to, io))
+		return false;
+	*copied = true;
+	return true;
 }
 
 // A rename itself may change ctime. Check the actual displaced file against
@@ -234,14 +319,19 @@ static bool MatchesMoved(const std::string &path, const struct stat &before, con
 	return SameFileVersion(before, after);
 }
 
-bool StagedFile::Publish()
+bool StagedFile::Publish(bool inherit_parent)
 {
 	if (_path.empty()) {
 		errno = EINVAL;
 		return false;
 	}
-	if (!_approved.exists)
-		return InstallExclusive(_path, _destination, _io);
+	if (!_approved.exists) {
+		if (inherit_parent) {
+			_copied = CopyExclusive(_path, _destination, _io);
+			return _copied;
+		}
+		return InstallExclusive(_path, _destination, _io, &_copied);
+	}
 
 	const auto &original = _approved.snapshot;
 	if (!_approved.Matches(_destination, _io))

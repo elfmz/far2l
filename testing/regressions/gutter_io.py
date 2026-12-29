@@ -6,6 +6,7 @@ check('GitGutter complete temporary writes and failure cleanup', r'''
 #include <cassert>
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <unistd.h>
 static std::string folder;
@@ -33,7 +34,8 @@ void Wide2MB(const wchar_t *,std::string &out,bool) { out+='\n'; }
 ''' + section(path, 'static FILE *MakeTempFile(', 'static bool RunCommand(') +
     section(path, 'static bool WriteEditorBufferToTemp(', 'static bool WriteBaselineToTemp(') + r'''
 int main(int argc,char **argv) {
-    folder=argv[1];
+    folder=std::string(argv[1]) + "/output";
+    assert(std::filesystem::create_directory(folder));
     for (bool editor : {false,true}) {
         for (int failure=1;failure<=(editor ? 3 : 2);++failure) {
             std::string path;
@@ -42,11 +44,12 @@ int main(int argc,char **argv) {
             assert(run() && !path.empty());
             std::ifstream input(path);
             assert(std::string(std::istreambuf_iterator<char>(input), {})=="x\nx");
-            const auto prior=path;
+            input.close();
             if (!editor) { assert(unlink(path.c_str())==0); path.clear(); }
             fail=failure;
             closes=0;
-            assert(!run() && path.empty() && closes==1 && access(prior.c_str(),F_OK)!=0);
+            assert(!run() && path.empty() && closes==1);
+            assert(std::filesystem::is_empty(folder));
         }
     }
     fail=0; std::string empty;

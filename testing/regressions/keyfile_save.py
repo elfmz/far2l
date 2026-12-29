@@ -45,12 +45,12 @@ int main(int argc, char **argv){
     std::ofstream(temp+"1")<<"unrelated";
     assert(!mkdir((temp+"2").c_str(),0700));
     w.SetString("Display","Title","changed");
-    bool wrote=w.Save();
+    assert(w.Save());
     expect(contents(temp+"1")=="unrelated","preserve occupied file");
     w.SetString("Display","Title","second");
-    wrote=w.Save() || wrote;
+    assert(w.Save());
     expect(std::filesystem::is_directory(temp+"2"),"preserve occupied directory on open failure");
-    assert(wrote && w.Save());
+    assert(w.Save());
     w.SetString("Display","Title","final");
     const auto previous=contents("settings.ini");
     failClose=true;

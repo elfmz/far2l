@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fcntl.h>
+#include <WinPortStageIO.h>
 #include <cstdlib>
 #include <memory>
 #include <unistd.h>
@@ -167,20 +168,25 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		destination = std::string(cwd.get()) + "/" + destination;
 	}
 	ApprovedDestination approved;
-	if (lstat(destination.c_str(), &target) == 0) {
+	if (sdc_lstat(destination.c_str(), &target) == 0) {
 		if (!S_ISREG(target.st_mode) ||
 				(source.st_dev == target.st_dev && source.st_ino == target.st_ino))
 			return ERROR_INVALID_PARAMETER;
-		if (access(destination.c_str(), W_OK) != 0)
-			return errno;
+		// Check write permission through WinPort's configured access policy,
+		// without truncating the file that the user approved.
+		FDScope writable(sdc_open(destination.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
+		if (!writable.Valid()) return errno;
+		struct stat opened_target{};
+		if (fstat(writable, &opened_target) != 0) return errno;
+		if (!SameFileVersion(target, opened_target)) return ESTALE;
 		approved = ApprovedDestination::Version(target);
 	} else if (errno != ENOENT) {
 		return errno;
 	}
 
-	StagedFile stage(destination, confirmation ? *confirmation : approved);
+	StagedFile stage(destination, confirmation ? *confirmation : approved, {}, WinPortStageIO());
 	if (!stage) return errno;
-	FDScope out(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	FDScope out(sdc_open(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644u));
 	if (!out.Valid()) return errno;
 
 	// Same-size rewrites can share a timestamp. Replay the edits on a fresh
@@ -222,14 +228,9 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		}
 	}
 
-	if (approved.exists) {
-		struct stat staged{};
-		if (fstat(out, &staged) != 0) return errno;
-		if ((target.st_uid != staged.st_uid || target.st_gid != staged.st_gid)
-				&& fchown(out, target.st_uid, target.st_gid) != 0)
-			return errno;
-		if (fchmod(out, target.st_mode & 0777) != 0) return errno;
-	}
+	struct stat completed{};
+	if (fstat(out, &completed) != 0) return errno;
+	if (completed.st_size != source.st_size) return EIO;
 	if (fsync(out) != 0 || ::close(out.Detach()) != 0)
 		return errno;
 
@@ -304,7 +305,7 @@ bool file::file_exist(const wchar_t* file_name, ApprovedDestination& approved)
 	assert(file_name && *file_name);
 	struct stat target{};
 	approved = {};
-	if (lstat(Wide2MB(file_name).c_str(), &target) != 0) return false;
+	if (sdc_lstat(Wide2MB(file_name).c_str(), &target) != 0) return false;
 	approved = ApprovedDestination::Version(target);
 	return true;
 }

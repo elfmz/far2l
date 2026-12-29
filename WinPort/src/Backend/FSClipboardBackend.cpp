@@ -37,12 +37,18 @@ void FSClipboardBackend::OnClipboardEmpty()
 	_kfh->RemoveSection("Data");
 }
 
+// Both text formats use one UTF-8 entry in the shared key file.
+static std::string ClipboardDataKey(UINT format)
+{
+	return ToPrefixedHex(format == CF_UNICODETEXT ? CF_TEXT : format);
+}
+
 bool FSClipboardBackend::OnClipboardIsFormatAvailable(UINT format)
 {
 	if (!_kfh)
 		return false;
 
-	std::string str = _kfh->GetString("Data", ToPrefixedHex(format));
+	std::string str = _kfh->GetString("Data", ClipboardDataKey(format));
 	return (!str.empty() && str[0] == '#');
 }
 
@@ -58,13 +64,12 @@ void *FSClipboardBackend::OnClipboardSetData(UINT format, void *data)
 	if (format == CF_UNICODETEXT) {
 		UtfConverter<wchar_t, unsigned char> cvt((const wchar_t *)data, len / sizeof(wchar_t));
 		str+= base64_encode( (const unsigned char*)cvt.data(), cvt.size());
-		format = CF_TEXT;
 
 	} else {
 		str+= base64_encode( (const unsigned char*)data, len);
 	}
 
-	_kfh->SetString("Data", ToPrefixedHex(format), str.c_str());
+	_kfh->SetString("Data", ClipboardDataKey(format), str.c_str());
 	return data;
 }
 
@@ -73,7 +78,7 @@ void *FSClipboardBackend::OnClipboardGetData(UINT format)
 	if (!_kfh)
 		return nullptr;
 
-	std::string str = _kfh->GetString("Data", ToPrefixedHex((format == CF_UNICODETEXT) ? CF_TEXT : format));
+	std::string str = _kfh->GetString("Data", ClipboardDataKey(format));
 	if (str.empty() || str[0] != '#')
 		return nullptr;
 

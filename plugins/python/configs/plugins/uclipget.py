@@ -32,32 +32,26 @@ class Plugin(PluginBase):
 
     def OpenPlugin(self, OpenFrom, Item):
         winport = self.ffi.cast("struct WINPORTDECL *", far2lc.WINPORT())
-        clipurifmt = winport.RegisterClipboardFormat("text/uri-list")
-        if not clipurifmt:
-            log.error('uclipset.ClipboardRegisterFormat.1')
-            return
-        clipgnofmt = winport.RegisterClipboardFormat("x-special/gnome-copied-files")
-        if not clipgnofmt:
-            log.error('uclipset.ClipboardRegisterFormat.2')
-            return
         if not winport.OpenClipboard(self.ffi.NULL):
-            log.error('uclipset.OpenClipboard')
+            log.error('Could not open clipboard')
             return
+        payload = None
         try:
-            data = winport.GetClipboardData(clipurifmt)
-            if data is not None:
-                nb = winport.ClipboardSize(data)
-                result = self.ffi.buffer(self.ffi.cast("PSTR", data), nb)
-                self.CopyFiles(bytes(result))
-            else:
-                data = winport.GetClipboardData(clipgnofmt)
-                if data is not None:
-                    nb = winport.ClipboardSize(data)
-                    result = self.ffi.buffer(self.ffi.cast("PSTR", data), nb)
-                    self.CopyFiles(bytes(result))
-        except:
-            log.exception('uclipset.GetClipboardData')
+            for name in ('text/uri-list', 'x-special/gnome-copied-files'):
+                fmt = winport.RegisterClipboardFormat(name)
+                if fmt:
+                    data = winport.GetClipboardData(fmt)
+                    if data:
+                        payload = bytes(self.ffi.buffer(self.ffi.cast("PSTR", data), winport.ClipboardSize(data)))
+                        if payload:
+                            break
         finally:
             if not winport.CloseClipboard():
-                log.error('uclipset.CloseClipboard')
-                return
+                log.error('Could not close clipboard')
+
+        # The clipboard owns data until close. File I/O only uses the private copy.
+        if payload:
+            try:
+                self.CopyFiles(payload)
+            except (OSError, ValueError) as error:
+                log.error('Clipboard copy failed (%s)', type(error).__name__)

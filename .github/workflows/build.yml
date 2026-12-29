@@ -108,9 +108,11 @@ jobs:
         run: |
           cmake --build _build --config $BUILD_TYPE -j$(nproc --all)
   
-      - name: Test
+      - name: Run native tests from the build root
+        run: ctest --test-dir _build -C "$BUILD_TYPE" --no-tests=error --output-on-failure
+
+      - name: Run terminal smoke tests
         shell: bash
-        # Execute the test.
         run: |
           cd testing && ./far2l-smoke-run.sh ../_build/install/far2l
 

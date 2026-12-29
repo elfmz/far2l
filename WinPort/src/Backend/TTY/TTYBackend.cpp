@@ -296,7 +296,6 @@ void TTYBackend::ReaderThread()
 		} else {
 			DetachNotifyPipe();
 		}
-		auto retry_at = std::chrono::steady_clock::now();
 		while (!_exiting) {
 			if (_stp_stdin.Valid() && _stp_stdout.Valid()) {
 				if (_stp_cont) {
@@ -310,15 +309,17 @@ void TTYBackend::ReaderThread()
 			} else {
 				const std::string &info = StrWide2MB(g_winport_con_out->GetTitle());
 				int np = TTYReviveMe(_stdin, _stdout, _kickass[0], info);
+				if (np == TTY_REVIVE_CANCELLED) {
+					continue;
+				}
 				if (np != -1) {
 					_notify_pipe = np;
 					SetupAttachedTTY();
 					break;
 				}
-				// Pace repeated failures. The first retry can start immediately.
+				// Pace reconnect failures and let shutdown interrupt the wait.
 				std::unique_lock<std::mutex> lock(_async_mutex);
-				_async_cond.wait_until(lock, retry_at, [this] { return _exiting; });
-				retry_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+				_async_cond.wait_for(lock, std::chrono::milliseconds(500), [this] { return _exiting; });
 			}
 		}
 	}

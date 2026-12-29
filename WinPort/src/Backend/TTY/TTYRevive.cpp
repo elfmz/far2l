@@ -119,6 +119,7 @@ int TTYReviveMe(int std_in, int std_out, int kickass, const std::string &info)
 		if (read(kickass, &c, 1) < 0) {
 			perror("read kickass");
 		}
+		return TTY_REVIVE_CANCELLED;
 
 	} catch (std::exception &e) {
 		fprintf(stderr, "TTYReviveMe: %s\n", e.what());

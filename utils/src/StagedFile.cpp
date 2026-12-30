@@ -169,11 +169,13 @@ int CopyAccessACL(int source, int destination)
 }
 
 // A replacement must not silently broaden access or change ownership.
-static bool PreserveAccess(const std::string &from, const std::string &to,
+static bool PreserveAccess(int directory, const std::string &from, const std::string &to,
 		const struct stat &original, const StageIO &io)
 {
 	const int flags = O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC;
-	const int fd = io.open_file(to.c_str(), O_WRONLY | flags, 0);
+	int fd = openat(directory, "item", O_WRONLY | flags);
+	if (fd < 0 && io.make_private_dir && (errno == EACCES || errno == EPERM))
+		fd = io.open_file(to.c_str(), O_WRONLY | flags, 0);
 	if (fd < 0)
 		return false;
 	struct CloseFD {
@@ -184,13 +186,23 @@ static bool PreserveAccess(const std::string &from, const std::string &to,
 			errno = error;
 		}
 	} guard{fd};
-	struct stat staged{};
+	struct stat staged{}, inside{};
 	if (fstat(fd, &staged) != 0 || !S_ISREG(staged.st_mode))
+		return false;
+	if (fstatat(directory, "item", &inside, AT_SYMLINK_NOFOLLOW) == 0) {
+		if (!SameFileVersion(inside, staged)) {
+			errno = ESTALE;
+			return false;
+		}
+	} else if (!io.make_private_dir || (errno != EACCES && errno != EPERM))
 		return false;
 	if (io.set_mode(fd, original.st_mode & 0777) != 0)
 		return false;
-	// The existing target may be writable but not readable.
-	CloseFD input{io.open_file(from.c_str(), O_WRONLY | flags, 0)};
+	// FarFTP may replace a read-only export in a writable directory.
+	// Editor saves can also target a write-only file.
+	CloseFD input{open(from.c_str(), O_RDONLY | flags)};
+	if (input.value == -1 && (errno == EACCES || errno == EPERM))
+		input.value = io.open_file(from.c_str(), O_WRONLY | flags, 0);
 	if (input.value == -1)
 		return false;
 	struct stat inspected{};
@@ -209,7 +221,11 @@ static bool PreserveAccess(const std::string &from, const std::string &to,
 
 // On filesystems without an exclusive rename or hard links, write only to
 // a descriptor created with O_EXCL. Never rename over a checked placeholder.
-static bool CopyExclusive(const std::string &from, const std::string &to, const StageIO &io)
+static void DiscardIncomplete(const std::string &path, const std::string &stage, const struct stat &created,
+		const StageIO &io);
+
+static bool CopyExclusive(const std::string &from, const std::string &to, const StageIO &io,
+		bool inherit_parent = false)
 {
 	const int input = io.open_file(from.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0);
 	if (input == -1)
@@ -219,7 +235,8 @@ static bool CopyExclusive(const std::string &from, const std::string &to, const 
 		close(input);
 		return false;
 	}
-	const int output = io.open_file(to.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, source.st_mode & 0777);
+	const int output = io.open_file(to.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL,
+			inherit_parent ? 0666 : source.st_mode & 0777);
 	if (output == -1) {
 		const int error = errno;
 		close(input);
@@ -263,19 +280,19 @@ static bool CopyExclusive(const std::string &from, const std::string &to, const 
 		return false;
 	}
 	if (error || created.st_size != source.st_size) {
-		io.unlink_entry(to.c_str());
+		DiscardIncomplete(to, from, created, io);
 		errno = error ? error : EIO;
 		return false;
 	}
 	return true;
 }
 
-static int RenameWithFlags(const char *from, const char *to, bool exchange)
+int StageRename(int dir, const char *from, const char *to, bool exchange)
 {
 #ifdef __APPLE__
-	return renamex_np(from, to, exchange ? RENAME_SWAP : RENAME_EXCL);
+	return renameatx_np(dir, from, AT_FDCWD, to, exchange ? RENAME_SWAP : RENAME_EXCL);
 #elif defined(__linux__) && defined(SYS_renameat2)
-	return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, exchange ? 2 : 1);
+	return syscall(SYS_renameat2, dir, from, AT_FDCWD, to, exchange ? 2 : 1);
 #else
 	errno = ENOTSUP;
 	return -1;
@@ -289,9 +306,10 @@ static bool Unsupported(const StageIO &io)
 }
 
 static bool InstallExclusive(const std::string &from, const std::string &to, const StageIO &io,
-		bool *copied = nullptr)
+		bool *copied = nullptr, int directory = AT_FDCWD)
 {
-	if (RenameWithFlags(from.c_str(), to.c_str(), false) == 0)
+	const char *name = directory == AT_FDCWD ? from.c_str() : "item";
+	if (io.rename_with_flags(directory, name, to.c_str(), false) == 0)
 		return true;
 	if (!Unsupported(io))
 		return false;
@@ -319,24 +337,44 @@ static bool MatchesMoved(const std::string &path, const struct stat &before, con
 	return SameFileVersion(before, after);
 }
 
+// Move a failed copy into the private directory before removing anything.
+// If the name changed since fstat, restore that file without overwriting a third writer.
+static void DiscardIncomplete(const std::string &path, const std::string &stage, const struct stat &created,
+		const StageIO &io)
+{
+	const std::string failed = stage + ".failed";
+	if (io.rename_entry(path.c_str(), failed.c_str()) != 0)
+		return;
+	if (MatchesMoved(failed, created, io))
+		io.unlink_entry(failed.c_str());
+	else if (!InstallExclusive(failed, path, io))
+		fprintf(stderr, "far2l: competing file retained at '%s'\n", failed.c_str());
+}
+
 bool StagedFile::Publish(bool inherit_parent)
 {
 	if (_path.empty()) {
 		errno = EINVAL;
 		return false;
 	}
+	struct stat opened{}, named{};
+	if (fstat(_stage_fd, &opened) != 0 || _io.stat_entry(_directory.c_str(), &named) != 0
+			|| opened.st_dev != named.st_dev || opened.st_ino != named.st_ino) {
+		errno = ESTALE;
+		return false;
+	}
 	if (!_approved.exists) {
 		if (inherit_parent) {
-			_copied = CopyExclusive(_path, _destination, _io);
+			_copied = CopyExclusive(_path, _destination, _io, true);
 			return _copied;
 		}
-		return InstallExclusive(_path, _destination, _io, &_copied);
+		return InstallExclusive(_path, _destination, _io, &_copied, _stage_fd);
 	}
 
 	const auto &original = _approved.snapshot;
 	if (!_approved.Matches(_destination, _io))
 		return false;
-	if (S_ISREG(original.st_mode) && !PreserveAccess(_destination, _path, original, _io))
+	if (S_ISREG(original.st_mode) && !PreserveAccess(_stage_fd, _destination, _path, original, _io))
 		return false;
 	struct stat staged{};
 	if (_io.stat_entry(_path.c_str(), &staged) != 0 || !_approved.Matches(_destination, _io))
@@ -344,15 +382,28 @@ bool StagedFile::Publish(bool inherit_parent)
 
 	const std::string backup = _directory + "/previous";
 	const std::string candidate = _directory + "/candidate";
-	const bool swapped = RenameWithFlags(_path.c_str(), _destination.c_str(), true) == 0;
-	if (!swapped && (!Unsupported(_io) || _io.rename_entry(_destination.c_str(), backup.c_str()) != 0))
-		return false;
+	const bool swapped = _io.rename_with_flags(_stage_fd, "item", _destination.c_str(), true) == 0;
+	if (!swapped) {
+		// Both installation and rollback need a non-overwriting operation.
+		// Check capability inside the stage while the approved file is still in place.
+		if (!Unsupported(_io))
+			return false;
+		if (_io.rename_with_flags(_stage_fd, "item", candidate.c_str(), false) == 0) {
+			if (_io.rename_entry(candidate.c_str(), _path.c_str()) != 0)
+				return false;
+		} else if (!Unsupported(_io) || _io.link_entry(_path.c_str(), candidate.c_str()) != 0
+				|| _io.unlink_entry(candidate.c_str()) != 0)
+			return false;
+		if (!_approved.Matches(_destination, _io)
+				|| _io.rename_entry(_destination.c_str(), backup.c_str()) != 0)
+			return false;
+	}
 	const auto &previous = swapped ? _path : backup;
 	int error = ESTALE;
 	if (MatchesMoved(previous, original, _io)) {
 		if (swapped)
 			return true;
-		if (InstallExclusive(_path, _destination, _io)) {
+		if (InstallExclusive(_path, _destination, _io, nullptr, _stage_fd)) {
 			_io.unlink_entry(previous.c_str());
 			return true;
 		}

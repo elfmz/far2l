@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import uuid
 
 import far2lc
 from far2l.plugin import PluginBase
@@ -33,10 +34,56 @@ def _publish_new(path, target):
     elif sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
         rc = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
     else:
-        raise OSError(errno.ENOTSUP, 'Exclusive rename unavailable')
+        return _copy_exclusive(path, target)
     if rc:
         code = ctypes.get_errno()
+        if code in (errno.ENOTSUP, errno.ENOSYS, errno.EINVAL):
+            return _copy_exclusive(path, target)
         raise OSError(code, os.strerror(code))
+
+
+def _copy_exclusive(path, target):
+    # Portable fallback for volumes without hard links or no-replace rename.
+    with open(path, 'rb') as reader:
+        writer = open(target, 'xb')
+        created = None
+        try:
+            with writer:
+                created = os.fstat(writer.fileno())
+                shutil.copyfileobj(reader, writer)
+                writer.flush()
+                if writer.tell() != os.fstat(reader.fileno()).st_size:
+                    raise OSError('Incomplete publication')
+                os.fsync(writer.fileno())
+            if not os.path.samestat(created, os.lstat(target)):
+                raise OSError('Destination changed during publication')
+        except OSError:
+            if created is not None and os.path.samestat(created, os.lstat(target)):
+                os.unlink(target)
+            raise
+
+
+def _open_stage(path, target, is_new):
+    if not is_new:
+        return open(path, 'xb')
+
+    # Create an empty file directly in the target directory to inherit its
+    # group and file-only ACLs. Move it into private storage before writing.
+    sibling = os.path.join(os.path.dirname(target), '.far2l-new-' + uuid.uuid4().hex)
+    stream = open(sibling, 'xb')
+    try:
+        try:
+            os.rename(sibling, path)
+        except OSError:
+            if os.path.samestat(os.fstat(stream.fileno()), os.lstat(sibling)):
+                os.unlink(sibling)
+            raise
+        if not os.path.samestat(os.fstat(stream.fileno()), os.lstat(path)):
+            raise OSError('Staging file changed before copy')
+        return stream
+    except BaseException:
+        stream.close()
+        raise
 
 
 def _copy_access_acl(target, path):
@@ -108,14 +155,15 @@ def _copy_file(source, destination):
     # file gets the same creation mode and umask as an ordinary open(..., 'wb').
     with tempfile.TemporaryDirectory(dir=os.path.dirname(target), prefix='.far2l-clip-') as staging:
         # Inherited default ACLs can remove the directory search bit.
-        os.chmod(staging, 0o700)
+        os.chmod(staging, 0o700 | (os.stat(staging).st_mode & stat.S_ISGID))
         path = os.path.join(staging, 'data')
-        with open(source, 'rb') as reader, open(path, 'xb') as writer:
+        with open(source, 'rb') as reader, _open_stage(path, target, prior is None) as writer:
             if _version(os.fstat(reader.fileno())) != _version(original):
                 raise OSError('Source changed before copy')
             shutil.copyfileobj(reader, writer)
             writer.flush()
-            if writer.tell() != original.st_size:
+            # Regular procfs files can report zero bytes but return content.
+            if original.st_size and writer.tell() != original.st_size:
                 raise OSError('Incomplete copy')
             if prior is not None:
                 staged = os.fstat(writer.fileno())

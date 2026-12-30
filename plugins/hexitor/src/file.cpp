@@ -78,20 +78,18 @@ DWORD file::switch_mode()
 
 	HANDLE fh = INVALID_HANDLE_VALUE;
 
-	DWORD rc = ERROR_SUCCESS;
-
-	rc = open_file(!_rw_mode, fh);
-	if (rc == ERROR_SUCCESS)
-		rc = get_file_size(fh, _size);
-	else
+	DWORD rc = open_file(!_rw_mode, fh);
+	if (rc != ERROR_SUCCESS) return rc;
+	rc = get_file_size(fh, _size);
+	if (rc != ERROR_SUCCESS) {
 		CloseHandle(fh);
-	if (rc == ERROR_SUCCESS) {
-		close();
-		_rw_mode = !_rw_mode;
-		_handle = fh;
+		return rc;
 	}
 
-	return rc;
+	close();
+	_rw_mode = !_rw_mode;
+	_handle = fh;
+	return ERROR_SUCCESS;
 }
 
 

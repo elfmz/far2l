@@ -10,7 +10,15 @@ using DWORD = unsigned;
 using HANDLE = int;
 using UINT64 = uint64_t;
 enum {INVALID_HANDLE_VALUE = -1, ERROR_SUCCESS = 0};
-int opened = 0, closed = 0, error = 0;
+int opened = 0, closed = 0, error = 0, queries = 0;
+struct LARGE_INTEGER { UINT64 QuadPart; };
+bool GetFileSizeEx(HANDLE h, LARGE_INTEGER *size) {
+    assert(h == 2);
+    ++queries;
+    size->QuadPart = error ? 999 : 8;
+    return !error;
+}
+DWORD GetLastError() { return error; }
 void CloseHandle(HANDLE h) {
     // A failed open creates no handle. A failed query must keep handle 1 open.
     assert(error != ENOENT);
@@ -29,20 +37,17 @@ struct file {
         if (error == ENOENT) return error;
         ++opened; h = 2; return 0;
     }
-    DWORD get_file_size(HANDLE h, UINT64& n) {
-        assert(h == 2);
-        if (error) return error;
-        n = 8; return 0;
-    }
+    DWORD get_file_size(HANDLE, UINT64&) const;
     void close() {CloseHandle(_handle);}
     DWORD switch_mode();
 };
-''' + section('plugins/hexitor/src/file.cpp', 'DWORD file::switch_mode()', 'DWORD file::read(') + r'''
+''' + section('plugins/hexitor/src/file.cpp', 'DWORD file::get_file_size(', 'DWORD file::set_position(') +
+      section('plugins/hexitor/src/file.cpp', 'DWORD file::switch_mode()', 'DWORD file::read(') + r'''
 int main(){
     for (bool writable : {false, true}) {
         file f;
         f._rw_mode = writable;
-        opened = closed = 0;
+        opened = closed = queries = 0;
         error = EIO;
         for (int retry = 1; retry <= 3; ++retry) {
             assert(f.switch_mode() == EIO);
@@ -51,11 +56,11 @@ int main(){
         }
         error = ENOENT;
         assert(f.switch_mode() == ENOENT);
-        assert(opened == 3 && closed == 3 && f._handle == 1);
+        assert(queries == 3 && opened == 3 && closed == 3 && f._handle == 1);
         error = 0;
         assert(f.switch_mode() == 0);
         assert(f._handle == 2 && f._rw_mode != writable && f._size == 8);
-        assert(opened == 4 && closed == 4);
+        assert(queries == 4 && opened == 4 && closed == 4);
     }
 }
 ''')

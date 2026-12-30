@@ -1,4 +1,9 @@
+import os
 from native_test import check, section
+
+# Older glibc releases require explicit linkage for thread creation.
+os.environ['CXXFLAGS'] = '-pthread ' + os.environ.get('CXXFLAGS', '')
+
 
 check('ImageViewer changes and dismissal interrupt ongoing Quick View work', r'''
 #include <mutex>

@@ -12,6 +12,7 @@ namespace Sudo
 	enum SudoCommand
 	{
 		SUDO_CMD_INVALID = 0,
+		SUDO_CMD_FCHOWN = 256, // do not renumber existing wire commands
 		SUDO_CMD_PING = 1,
 		SUDO_CMD_EXECUTE,
 		SUDO_CMD_OPEN,
@@ -56,7 +57,15 @@ namespace Sudo
 		void SendStr(const char *sz);
 		template <class POD> void SendPOD(const POD &v) { SendBuf(&v, sizeof(v)); }
 		inline void SendInt(int v) { SendPOD(v); }
-		inline void SendFD(int fd) { _sock.SendFD(fd); }
+		void SendFD(int fd)
+		{
+			try {
+				_sock.SendFD(fd);
+			} catch (...) {
+				_failed = true;
+				throw;
+			}
+		}
 		inline void SendErrno() { SendInt(errno); }
 
 		void RecvBuf(void *buf, size_t len);

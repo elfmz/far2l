@@ -22,6 +22,7 @@
 # include <sys/xattr.h>
 #endif
 #include <stdexcept>
+#include <ScopeHelpers.h>
 #include <set>
 #include <vector>
 #include <mutex>
@@ -475,6 +476,21 @@ namespace Sudo
 			case SUDO_CMD_CHOWN:
 				OnSudoDispatch_XChOwn(chown, bt);
 				break;
+
+			case SUDO_CMD_FCHOWN: {
+				FDScope fd(bt.RecvFD());
+				uid_t owner;
+				gid_t group;
+				bt.RecvPOD(owner);
+				bt.RecvPOD(group);
+				struct stat st{};
+				const int flags = fcntl(fd, F_GETFL);
+				if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY || fstat(fd, &st) || !S_ISREG(st.st_mode))
+					bt.SendInt(EINVAL);
+				else
+					bt.SendInt(fchown(fd, owner, group) == 0 ? 0 : (errno ? errno : EIO));
+				break;
+			}
 
 			case SUDO_CMD_LCHOWN:
 				OnSudoDispatch_XChOwn(lchown, bt);

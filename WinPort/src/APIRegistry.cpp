@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <sys/file.h>
 #include <mutex>
 #include <atomic>
+#include <memory>
 #include <dirent.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -20,6 +22,9 @@
 #include "EnsureDir.h"
 #include <utils.h>
 #include <RandomString.h>
+#include <StagedFile.h>
+#include "sudo.h"
+#include <unistd.h>
 #include <os_call.hpp>
 
 static std::atomic<int>	s_reg_wipe_count{0};
@@ -47,6 +52,115 @@ static std::string GetRegistrySubroot(const char *sub)
 	rv+= sub;
 	return rv;
 }
+
+// Fallback writers share the key lock until close. Only RegDeleteKey takes
+// the exclusive lock to reclaim interrupted writes and remove the workspace.
+class RegistryKeyLock
+{
+	static constexpr char WORK_PREFIX[] = ".far2l-registry-work-";
+	int _fd = -1;
+	std::string _work;
+
+	DIR *OpenListing(const char *name) const
+	{
+		const int fd = openat(_fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+		if (fd == -1)
+			return nullptr;
+		DIR *listing = fdopendir(fd);
+		if (!listing)
+			close(fd);
+		return listing;
+	}
+
+	void RemoveEmptyForeignWorkspaces() const
+	{
+		DIR *listing = OpenListing(".");
+		if (!listing)
+			return;
+		while (const auto *entry = readdir(listing)) {
+			const char *name = entry->d_name;
+			if (strncmp(name, WORK_PREFIX, sizeof(WORK_PREFIX) - 1))
+				continue;
+			struct stat dir{};
+			// Never enter another user's workspace. AT_REMOVEDIR requires it to be empty.
+			if (!fstatat(_fd, name, &dir, AT_SYMLINK_NOFOLLOW) && S_ISDIR(dir.st_mode)
+					&& !(dir.st_mode & 0077) && dir.st_uid != geteuid()
+					&& name == WORK_PREFIX + std::to_string(dir.st_uid))
+				unlinkat(_fd, name, AT_REMOVEDIR);
+		}
+		closedir(listing);
+	}
+
+public:
+	RegistryKeyLock() = default;
+	RegistryKeyLock(const RegistryKeyLock &) = delete;
+	~RegistryKeyLock()
+	{
+		if (_fd != -1) {
+			const int error = errno;
+			close(_fd);
+			errno = error;
+		}
+	}
+
+	bool Acquire(const std::string &path, int mode)
+	{
+		_fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+		return _fd != -1 && flock(_fd, mode | LOCK_NB) == 0;
+	}
+
+	// Only reclaim our reserved namespace. A similarly named directory
+	// belonging to another application in this key must be left alone.
+	bool WorkDirectory(bool create)
+	{
+		std::string name = WORK_PREFIX + std::to_string(geteuid());
+		if (create && mkdirat(_fd, name.c_str(), 0700) && errno != EEXIST)
+			return false;
+		struct stat dir{};
+		if (fstatat(_fd, name.c_str(), &dir, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(dir.st_mode)
+				|| dir.st_uid != geteuid() || (dir.st_mode & 0077))
+			return false;
+		_work = std::move(name);
+		return true;
+	}
+
+	const std::string &WorkName() const { return _work; }
+
+	void RemoveAbandonedWrites()
+	{
+		RemoveEmptyForeignWorkspaces();
+		if (!WorkDirectory(false))
+			return;
+		DIR *listing = OpenListing(_work.c_str());
+		if (!listing)
+			return;
+		const int scan = dirfd(listing);
+		while (const auto *entry = readdir(listing)) {
+			const char *name = entry->d_name;
+			constexpr char prefix[] = ".far2l-stage-";
+			if (strncmp(name, prefix, sizeof(prefix)-1) || strlen(name) != sizeof(prefix)-1 + 6)
+				continue;
+			int fd = openat(scan, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+			if (fd == -1)
+				continue;
+			struct stat dir{}, item{}, named{};
+			if (!fstat(fd, &dir) && dir.st_uid == geteuid() && !(dir.st_mode & 0077)
+					&& fstatat(fd, "previous", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
+					&& fstatat(fd, "candidate", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT) {
+				// The writer may have transferred ownership of item before it stopped.
+				if (!fstatat(fd, "item", &item, AT_SYMLINK_NOFOLLOW) && S_ISREG(item.st_mode)
+						&& item.st_nlink == 1)
+					unlinkat(fd, "item", 0);
+				if (!fstatat(scan, name, &named, AT_SYMLINK_NOFOLLOW)
+						&& named.st_dev == dir.st_dev && named.st_ino == dir.st_ino)
+					unlinkat(scan, name, AT_REMOVEDIR);
+			}
+			close(fd);
+		}
+		closedir(listing);
+		unlinkat(_fd, _work.c_str(), AT_REMOVEDIR);
+	}
+};
 
 static std::string HKDir(HKEY hKey)
 {
@@ -338,11 +452,10 @@ template <class INT_T>
 
 static LONG RegValueDeserializeBinary(const char *s, LPBYTE lpData, LPDWORD lpcbData)
 {
-	DWORD cbData = 0;
-	if(lpcbData) {
-		cbData = *lpcbData;
-		*lpcbData = 0;
-	}
+	if (!lpcbData)
+		return lpData ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+	const DWORD cbData = lpData ? *lpcbData : 0;
+	*lpcbData = 0;
 	for (;;) {
 		while (s[0]=='\n' || s[0]=='\r' || s[0]==' ') ++s;
 		if (!s[0] || !s[1]) break;
@@ -562,6 +675,12 @@ extern "C" {
 		if (lpSubKey)
 			AppendAndRectifyPath(dir, WINPORT_REG_DIV_KEY, lpSubKey);
 
+		RegistryKeyLock lock;
+		if (lock.Acquire(dir, LOCK_EX))
+			lock.RemoveAbandonedWrites();
+		else if (errno == EWOULDBLOCK || errno == EAGAIN)
+			return ERROR_ACCESS_DENIED;
+
 		for (;;)
 		{
 			std::string name = LookupIndexedRegItem(dir, WINPORT_REG_DIV_VALUE, 0);
@@ -729,16 +848,76 @@ extern "C" {
 			fprintf(stderr, "RegSetValueEx: bad handle - %p\n", hKey);
 			return ERROR_INVALID_HANDLE;
 		}
-		std::string s = wph->dir;
-		s+= WINPORT_REG_DIV_VALUE;
-		s+= Wide2MB(lpValueName);
-		//fprintf(stderr, "RegSetValue type=%u cbData=%u\n", dwType, cbData);
-		std::ofstream os;
-		os.open(s.c_str());
-		Wide2MB(lpValueName, s);
-		os << s << std::endl;
+		const std::string name = Wide2MB(lpValueName);
+		std::string path = wph->dir + WINPORT_REG_DIV_VALUE + name;
+		ApprovedDestination approved;
+		struct stat current{};
+		if (!approved.CaptureRegularFile(path, current))
+			return ERROR_ACCESS_DENIED;
+
+		// Resolve key links as well as value links. A linked key may reside on
+		// another volume even if the value itself is a regular file.
+		const auto slash = path.rfind('/');
+		std::unique_ptr<char, decltype(&free)> dir(realpath(path.substr(0, slash + 1).c_str(), nullptr), &free);
+		struct stat key{};
+		if (!dir || stat(dir.get(), &key))
+			return ERROR_ACCESS_DENIED;
+		const std::string physical = std::string(dir.get()) + "/";
+		path = physical + path.substr(slash + 1);
+
+		// Prefer a separate root. The key itself is the last same-volume option.
+		RegistryKeyLock lock;
+		auto usable = [&](const std::string &candidate) {
+			struct stat st{};
+			return !candidate.empty() && access(candidate.c_str(), W_OK | X_OK) == 0
+				&& stat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode)
+				&& st.st_dev == key.st_dev;
+		};
+		std::string parent = GetRegistrySubroot("");
+		if (!usable(parent))
+			parent = InMyConfig();
+		if (!usable(parent))
+			parent = InMyTemp();
+		if (!usable(parent)) {
+			if (!lock.Acquire(physical, LOCK_SH) || !lock.WorkDirectory(true))
+				return ERROR_ACCESS_DENIED;
+			parent = physical + lock.WorkName();
+		}
+
+		// Transfer ownership on the same descriptor that received the ACL.
+		// Permission prompts may outlive the original name of the staged file.
+		StageIO io;
+		io.copy_acl = [](int from, int to) {
+			struct stat prior{}, staged{};
+			if (fstat(from, &prior) || fstat(to, &staged) || CopyAccessACL(from, to))
+				return -1;
+			if (prior.st_uid == staged.st_uid && prior.st_gid == staged.st_gid)
+				return 0;
+			SudoClientRegion region;
+			return sdc_fchown(to, prior.st_uid, prior.st_gid);
+		};
+		io.set_owner = [](const char *file, uid_t uid, gid_t gid) {
+			struct stat checked{};
+			if (lstat(file, &checked))
+				return -1;
+			if (checked.st_uid == uid && checked.st_gid == gid)
+				return 0;
+			errno = ESTALE;
+			return -1;
+		};
+		StagedFile stage(path, approved, parent, io);
+		if (!stage) return ERROR_WRITE_FAULT;
+		std::ofstream os(stage.Path());
+		if (!os) return ERROR_WRITE_FAULT;
+		os << name << '\n';
 		RegValueSerialize(os, dwType, lpData, cbData);
-		os << std::endl;
+		os << '\n';
+		os.close();
+		if (!os)
+			return ERROR_WRITE_FAULT;
+		// Create new values in the key directory so they inherit its default ACL.
+		if (!stage.Publish(true))
+			return errno == EACCES || errno == EPERM ? ERROR_ACCESS_DENIED : ERROR_WRITE_FAULT;
 		return ERROR_SUCCESS;
 	}
 

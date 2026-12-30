@@ -1,5 +1,10 @@
 """Simulate terminal reader startup failures without starting a shell."""
+import os
 from native_test import ROOT, check, section
+
+# Older glibc releases require explicit linkage for thread creation.
+os.environ['CXXFLAGS'] = '-pthread ' + os.environ.get('CXXFLAGS', '')
+
 readers = (ROOT / 'far2l/src/vt/vtshell_ioreaders.cpp').read_text()
 readers = readers[readers.index('WithThread::WithThread()'):]
 start = section('far2l/src/vt/vtshell.cpp', '\tvoid StartIOReaders()', '\tbool ExecuteCommandBegin(')

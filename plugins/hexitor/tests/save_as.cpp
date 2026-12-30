@@ -171,6 +171,18 @@ static void check_destination()
 	require(f.save_as(L"new", {}, progress, &copy) == 0 && contents("new") == contents("target"),
 			"save to new file");
 
+	put("first", "previous");
+	put("second", "other");
+	fs::create_symlink("first", "link");
+	require(file::file_exist(L"link", approved), "capture symlink target");
+	fs::remove("link");
+	fs::create_symlink("second", "link");
+	require(f.save_as(L"link", {}, nullptr, nullptr, &approved) != 0, "accepted retargeted link");
+	require(contents("first") == "previous" && contents("second") == "other", "changed unapproved target");
+	require(file::file_exist(L"link", approved), "confirm new link");
+	require(f.save_as(L"link", {}, nullptr, nullptr, &approved) == 0, "save through symlink");
+	require(fs::is_symlink("link") && contents("second") == contents("new"), "replaced symlink");
+
 	put("empty", "");
 	file empty;
 	require(!empty.open(L"empty") && !empty.save_as(L"new", {}, nullptr, nullptr)

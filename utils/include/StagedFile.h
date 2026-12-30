@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+int StageRename(int dir, const char *from, const char *to, bool exchange);
 int CopyAccessACL(int source, int destination);
 
 // Plugins can supply the host's file operations. Other callers use POSIX.
@@ -18,6 +19,7 @@ struct StageIO
 	char *(*resolve)(const char *, char *) = realpath;
 	int (*copy_acl)(int, int) = CopyAccessACL;
 	int (*stat_entry)(const char *, struct stat *) = lstat;
+	int (*rename_with_flags)(int, const char *, const char *, bool) = StageRename;
 	int (*rename_entry)(const char *, const char *) = rename;
 	int (*link_entry)(const char *, const char *) = link;
 	int (*unlink_entry)(const char *) = unlink;

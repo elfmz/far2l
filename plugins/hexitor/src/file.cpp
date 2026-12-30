@@ -167,24 +167,15 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		if (!cwd) return errno;
 		destination = std::string(cwd.get()) + "/" + destination;
 	}
+	const std::string requested_path = destination;
+	const auto io = WinPortStageIO();
 	ApprovedDestination approved;
-	if (sdc_lstat(destination.c_str(), &target) == 0) {
-		if (!S_ISREG(target.st_mode) ||
-				(source.st_dev == target.st_dev && source.st_ino == target.st_ino))
-			return ERROR_INVALID_PARAMETER;
-		// Check write permission through WinPort's configured access policy,
-		// without truncating the file that the user approved.
-		FDScope writable(sdc_open(destination.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
-		if (!writable.Valid()) return errno;
-		struct stat opened_target{};
-		if (fstat(writable, &opened_target) != 0) return errno;
-		if (!SameFileVersion(target, opened_target)) return ESTALE;
-		approved = ApprovedDestination::Version(target);
-	} else if (errno != ENOENT) {
+	if (!approved.CaptureRegularFile(destination, target, io))
 		return errno;
-	}
+	if (approved.exists && source.st_dev == target.st_dev && source.st_ino == target.st_ino)
+		return ERROR_INVALID_PARAMETER;
 
-	StagedFile stage(destination, confirmation ? *confirmation : approved, {}, WinPortStageIO());
+	StagedFile stage(destination, confirmation ? *confirmation : approved, {}, io);
 	if (!stage) return errno;
 	FDScope out(sdc_open(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644u));
 	if (!out.Valid()) return errno;
@@ -244,6 +235,10 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 	struct stat current{};
 	if (fstat(source_fd, &current) != 0) return errno;
 	if (!SameFileVersion(source, current)) return ESTALE;
+	if (requested_path != destination) {
+		std::unique_ptr<char, decltype(&free)> current_target(io.resolve(requested_path.c_str(), nullptr), &free);
+		if (!current_target || current_target.get() != destination) return ESTALE;
+	}
 	if (!stage.Publish()) return errno;
 	if (stage.PublishedByCopy()) {
 		// Exclusive-copy fallback created a different inode.
@@ -319,7 +314,7 @@ bool file::file_exist(const wchar_t* file_name, ApprovedDestination& approved)
 	assert(file_name && *file_name);
 	struct stat target{};
 	approved = {};
-	if (sdc_lstat(Wide2MB(file_name).c_str(), &target) != 0) return false;
+	if (sdc_stat(Wide2MB(file_name).c_str(), &target) != 0) return false;
 	approved = ApprovedDestination::Version(target);
 	return true;
 }

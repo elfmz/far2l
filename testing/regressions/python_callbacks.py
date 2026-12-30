@@ -44,7 +44,7 @@ check('Do not call a Python method with an incomplete argument tuple', r'''
 #include <cstddef>
 #include <initializer_list>
 using PyObject = int;
-enum Fault { MISSING, TUPLE, ARGUMENT, INSERT, OK } fault;
+enum Fault { MISSING, NOT_CALLABLE, TUPLE, ARGUMENT, INSERT, CALL_ERROR, OK } fault;
 static int calls;
 static PyObject method, args, arg, result;
 PyObject *acquire(PyObject *o) { assert(*o == 0); ++*o; return o; }
@@ -53,7 +53,7 @@ void Py_XDECREF(PyObject *o) { if (o) Py_DECREF(o); }
 PyObject *PyObject_GetAttrString(PyObject *, const char *) {
     return fault == MISSING ? nullptr : acquire(&method);
 }
-bool PyCallable_Check(PyObject *) { return true; }
+bool PyCallable_Check(PyObject *o) { assert(o == &method); return fault != NOT_CALLABLE; }
 PyObject *PyTuple_New(int) { return fault == TUPLE ? nullptr : acquire(&args); }
 PyObject *PyLong_FromLong(long) { return fault == ARGUMENT ? nullptr : acquire(&arg); }
 int PyTuple_SetItem(PyObject *tuple, int, PyObject *value) {
@@ -62,9 +62,10 @@ int PyTuple_SetItem(PyObject *tuple, int, PyObject *value) {
     return fault == INSERT ? -1 : 0;
 }
 PyObject *PyObject_CallObject(PyObject *, PyObject *tuple) {
-    assert(tuple && fault == OK);
+    assert(tuple == &args && args == 1 && method == 1);
+    assert(fault == CALL_ERROR || fault == OK);
     ++calls;
-    return acquire(&result);
+    return fault == CALL_ERROR ? nullptr : acquire(&result);
 }
 struct Bridge {
     PyObject *pyPluginManager = &method;
@@ -79,13 +80,13 @@ struct Bridge {
 };
 int main() {
     Bridge bridge;
-    for (auto mode : {MISSING, TUPLE, ARGUMENT, INSERT, OK}) {
+    for (auto mode : {MISSING, NOT_CALLABLE, TUPLE, ARGUMENT, INSERT, CALL_ERROR, OK}) {
         fault = mode;
         auto *out = bridge.invoke(1, static_cast<void *>(nullptr));
         assert(out == (mode == OK ? &result : nullptr));
         Py_XDECREF(out);
         assert(method == 0 && args == 0 && arg == 0 && result == 0);
     }
-    assert(calls == 1);
+    assert(calls == 2);
 }
 ''')

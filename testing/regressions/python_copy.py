@@ -370,6 +370,24 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].read_bytes(), b'concurrent')
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'uses macOS access control lists')
+    def test_acl_updated_during_save(self):
+        self.target.write_bytes(b'prior')
+        self.target.chmod(0o640)
+        module = self.get.CopyFiles.__globals__
+        rename = module['_rename_atomic']
+
+        def update_acl(path, target, exchange):
+            subprocess.run(['chmod', '+a', 'everyone deny execute', target], check=True)
+            rename(path, target, exchange)
+            self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+
+        with patch.dict(module, _rename_atomic=update_acl):
+            self.get.CopyFiles(self.clip.payload[URI])
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o640)
+        self.assertIn(b'deny execute', subprocess.check_output(['ls', '-le', self.target]))
+
     def test_interruption_after_exchange(self):
         self.target.write_bytes(b'prior')
         module = self.get.CopyFiles.__globals__

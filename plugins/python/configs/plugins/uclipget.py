@@ -89,13 +89,25 @@ def _open_stage(path, target, is_new):
         raise
 
 
-def _copy_access_acl(target, path):
+def _copy_access_acl(target, fd):
+    # Read the ACL from the actual displaced file. An exchange updates ctime,
+    # so a stat comparison alone cannot detect an ACL-only change.
     if sys.platform == 'darwin':
         libc = ctypes.CDLL(None, use_errno=True)
-        # COPYFILE_ACL | COPYFILE_NOFOLLOW, without copying data or timestamps.
-        if libc.copyfile(os.fsencode(target), os.fsencode(path), None, 1 | (1 << 18) | (1 << 19)):
+        libc.acl_get_link_np.restype = ctypes.c_void_p
+        acl = libc.acl_get_link_np(os.fsencode(target), 0x100)  # ACL_TYPE_EXTENDED
+        if not acl:
             code = ctypes.get_errno()
+            if code in (errno.ENOENT, errno.ENOTSUP):
+                os.lstat(target)  # A missing entry is not an empty ACL.
+                return
             raise OSError(code, os.strerror(code))
+        try:
+            if libc.acl_set_fd_np(fd, ctypes.c_void_p(acl), 0x100):
+                code = ctypes.get_errno()
+                raise OSError(code, os.strerror(code))
+        finally:
+            libc.acl_free(ctypes.c_void_p(acl))
     elif sys.platform.startswith('freebsd'):
         # FreeBSD sys/unistd.h and sys/acl.h define these selectors.
         pc_acl_extended, pc_acl_nfs4 = 59, 64
@@ -113,7 +125,7 @@ def _copy_access_acl(target, path):
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code))
         try:
-            if libc.acl_set_file(os.fsencode(path), kind, ctypes.c_void_p(acl)):
+            if libc.acl_set_fd_np(fd, ctypes.c_void_p(acl), kind):
                 code = ctypes.get_errno()
                 raise OSError(code, os.strerror(code))
         finally:
@@ -129,12 +141,19 @@ def _copy_access_acl(target, path):
                 raise
             # The parent directory may have supplied a default ACL.
             try:
-                os.removexattr(path, key)
+                os.removexattr(fd, key)
             except OSError as removal:
                 if removal.errno != errno.ENODATA:
                     raise
         else:
-            os.setxattr(path, key, acl)
+            os.setxattr(fd, key, acl)
+
+
+def _same_moved(after, before):
+    # Ignore ctime only: renaming can change it.
+    return (_version(after)[:-1] == _version(before)[:-1]
+            and (after.st_mode, after.st_uid, after.st_gid)
+            == (before.st_mode, before.st_uid, before.st_gid))
 
 
 def _copy_file(source, destination):
@@ -173,8 +192,6 @@ def _copy_file(source, destination):
                 staged = os.fstat(writer.fileno())
                 if (staged.st_uid, staged.st_gid) != (prior.st_uid, prior.st_gid):
                     os.fchown(writer.fileno(), prior.st_uid, prior.st_gid)
-                os.fchmod(writer.fileno(), prior.st_mode & 0o777)
-                _copy_access_acl(target, path)
             os.fsync(writer.fileno())
 
         if _version(os.stat(source)) != _version(original) or os.path.realpath(destination) != target:
@@ -185,20 +202,35 @@ def _copy_file(source, destination):
         else:
             if _version(os.lstat(target)) != _version(prior):
                 raise OSError('Destination changed during copy')
-            # After exchange the private name holds the displaced file. Keep it
-            # even on interruption until we have verified what was replaced.
-            cleanup = False
+            # Keep the new inode private until the displaced file supplies its
+            # current permissions. Never apply metadata through the public name.
+            fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
             try:
-                _rename_atomic(path, target, exchange=True)
-            except OSError:
-                cleanup = os.path.samestat(os.lstat(path), staged)
-                raise
-            displaced = os.lstat(path)
-            # Renaming may update ctime. Check identity, size, mtime and permissions.
-            if (_version(displaced)[:-1] != _version(prior)[:-1]
-                    or (displaced.st_mode, displaced.st_uid, displaced.st_gid)
-                    != (prior.st_mode, prior.st_uid, prior.st_gid)):
-                raise OSError('Destination changed during exchange')
+                if not os.path.samestat(os.fstat(fd), staged):
+                    raise OSError('Staging file changed before exchange')
+                cleanup = False
+                try:
+                    _rename_atomic(path, target, exchange=True)
+                except OSError:
+                    cleanup = os.path.samestat(os.lstat(path), staged)
+                    raise
+                displaced = os.lstat(path)
+                if not _same_moved(displaced, prior):
+                    raise OSError('Destination changed during exchange')
+                try:
+                    _copy_access_acl(path, fd)
+                    if (os.fstat(fd).st_mode & 0o777) != (displaced.st_mode & 0o777):
+                        os.fchmod(fd, displaced.st_mode & 0o777)
+                    os.fsync(fd)
+                except OSError:
+                    # Restore the prior file on metadata failure. Keep any later
+                    # writer in the private directory if it raced with rollback.
+                    if _version(os.lstat(target))[:-1] == _version(staged)[:-1]:
+                        _rename_atomic(path, target, exchange=True)
+                        cleanup = _version(os.lstat(path))[:-1] == _version(staged)[:-1]
+                    raise
+            finally:
+                os.close(fd)
             cleanup = True
     finally:
         if cleanup:

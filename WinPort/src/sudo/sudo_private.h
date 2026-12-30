@@ -12,6 +12,7 @@ namespace Sudo
 	enum SudoCommand
 	{
 		SUDO_CMD_INVALID = 0,
+		SUDO_CMD_FCHOWN = 256, // do not renumber existing wire commands
 		SUDO_CMD_PING = 1,
 		SUDO_CMD_EXECUTE,
 		SUDO_CMD_OPEN,

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <mutex>
 #include <atomic>
+#include <memory>
 #include <dirent.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -21,6 +22,7 @@
 #include <utils.h>
 #include <RandomString.h>
 #include <StagedFile.h>
+#include "sudo.h"
 #include <unistd.h>
 #include <os_call.hpp>
 
@@ -737,15 +739,52 @@ extern "C" {
 		if (!approved.CaptureRegularFile(path, current))
 			return ERROR_ACCESS_DENIED;
 
-		// Do not leave a hidden directory inside a key if the process exits
-		// during a save. Linked values can reside on a different filesystem.
+		// RegDeleteKey only enumerates registry entries. Never stage inside a
+		// key, even when the REG root is read-only and the key is writable.
+		auto usable = [&](const std::string &dir) {
+			struct stat st{};
+			return !dir.empty() && access(dir.c_str(), W_OK | X_OK) == 0
+				&& stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)
+				&& (!approved.exists || st.st_dev == current.st_dev);
+		};
 		std::string parent = GetRegistrySubroot("");
-		struct stat root{};
-		if (access(parent.c_str(), W_OK | X_OK) != 0 || (approved.exists
-				&& (path != wph->dir + WINPORT_REG_DIV_VALUE + name
-					|| stat(parent.c_str(), &root) != 0 || root.st_dev != current.st_dev)))
-			parent.clear();
-		StagedFile stage(path, approved, parent);
+		if (!usable(parent))
+			parent = InMyConfig();
+		if (!usable(parent))
+			parent = InMyTemp();
+		if (!usable(parent)) {
+			// A resolved value link can point to another volume. Only use
+			// its directory if it is outside the physical registry tree.
+			if (path == wph->dir + WINPORT_REG_DIV_VALUE + name)
+				return ERROR_ACCESS_DENIED;
+			parent = path.substr(0, path.rfind('/') + 1);
+			std::unique_ptr<char, decltype(&free)> root(realpath(GetRegistrySubroot("").c_str(), nullptr), &free);
+			if (!root || parent.find(std::string(root.get()) + "/") == 0 || !usable(parent))
+				return ERROR_ACCESS_DENIED;
+		}
+
+		// Transfer ownership on the same descriptor that received the ACL.
+		// Permission prompts may outlive the original name of the staged file.
+		StageIO io;
+		io.copy_acl = [](int from, int to) {
+			struct stat prior{}, staged{};
+			if (fstat(from, &prior) || fstat(to, &staged) || CopyAccessACL(from, to))
+				return -1;
+			if (prior.st_uid == staged.st_uid && prior.st_gid == staged.st_gid)
+				return 0;
+			SudoClientRegion region;
+			return sdc_fchown(to, prior.st_uid, prior.st_gid);
+		};
+		io.set_owner = [](const char *file, uid_t uid, gid_t gid) {
+			struct stat checked{};
+			if (lstat(file, &checked))
+				return -1;
+			if (checked.st_uid == uid && checked.st_gid == gid)
+				return 0;
+			errno = ESTALE;
+			return -1;
+		};
+		StagedFile stage(path, approved, parent, io);
 		if (!stage) return ERROR_WRITE_FAULT;
 		std::ofstream os(stage.Path());
 		if (!os) return ERROR_WRITE_FAULT;

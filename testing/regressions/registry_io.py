@@ -9,19 +9,63 @@ part=r'''
 #include <sstream>
 #include <fstream>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <dirent.h>
+#include <unistd.h>
+#include "sudo.h"
+static int ownerCalls, regions;
+static bool foreign, allowOwner, readonlyRoot, stopAfterWrite, externalOnly;
+static uid_t otherOwner() {return geteuid()==0 ? 1 : 0;}
+void sudo_client_region_enter(){++regions;}
+void sudo_client_region_leave(){--regions;}
+static ino_t sharedInode, assignedInode;
+int sdc_fchown(int fd,uid_t owner,gid_t){
+    ++ownerCalls;
+    assert(regions>0 && owner==otherOwner());
+    struct stat item{};
+    assert(!fstat(fd,&item) && S_ISREG(item.st_mode) && item.st_ino!=sharedInode);
+    if(allowOwner){assignedInode=item.st_ino;return 0;}
+    errno=EPERM;
+    return -1;
+}
+static int registryStat(const char *path,struct stat *st){
+    int rc=lstat(path,st);
+    if(!rc && foreign && (st->st_ino==sharedInode || st->st_ino==assignedInode)) st->st_uid=otherOwner();
+    return rc;
+}
+static int registryFstat(int fd,struct stat *st){
+    int rc=fstat(fd,st);
+    if(!rc && foreign && (st->st_ino==sharedInode || st->st_ino==assignedInode)) st->st_uid=otherOwner();
+    return rc;
+}
+static int registryChown(const char *,uid_t,gid_t){errno=EPERM;return -1;}
+#define fstat registryFstat
+#define lstat registryStat
+#define lchown registryChown
 #define WINPORT_REGISTRY
 #include "WinPort/WinPort.h"
 #include <sys/stat.h>
-#include <unistd.h>
 #include <WideMB.h>
 #if __has_include("utils/src/StagedFile.cpp")
 #include "utils/src/StagedFile.cpp"
 #endif
+#undef lchown
 #include "utils/include/cctweaks.h"
 #define WINPORT_REG_DIV_VALUE "/v-"
 #undef ABORT
 #define ABORT() abort()
 static std::string registry;
+std::string InMyConfig(const char*,bool){return ".";}
+std::string InMyTemp(const char*){return "scratch";}
+static int checkAccess(const char *path,int mode){
+    if ((readonlyRoot && registry==path) ||
+            (externalOnly && (registry==path || !strcmp(path,".") || !strcmp(path,"scratch")))) {
+        errno=EACCES;
+        return -1;
+    }
+    return access(path,mode);
+}
+#define access checkAccess
 static std::string GetRegistrySubroot(const char*) { return registry; }
 struct WinPortHandleReg{std::string dir;};
 template<class T> struct AutoWinPortHandle {
@@ -82,6 +126,73 @@ int main(int argc,char **argv){
 }
 '''
 check('Registry write and error handling',part+src+end)
+
+lookup = section(reg, 'static std::string LookupIndexedRegItem(', 'void RegEscape(')
+delete = section(reg, 'LONG WINPORT(RegDeleteKey)(', 'LONG WINPORT(RegDeleteValue)(')
+check('Interrupted registry write leaves the key removable', part+r'''
+#define WINPORT_REG_DIV_KEY "/k-"
+std::string HKDir(HKEY h){return ((WinPortHandleReg*)h)->dir;}
+void AppendAndRectifyPath(std::string &,const char*, LPCWSTR){abort();}
+int RemoveRegistryFile(const char *p){return unlink(p);}
+''' + lookup + delete + src.replace('os.close();', 'os.close(); if(stopAfterWrite) _exit(70);') + r'''
+int main(){
+    assert(!mkdir("scratch",0700));
+    for(bool restricted:{true,false}){
+        readonlyRoot=restricted;
+        registry=restricted ? "readonly" : "normal";
+        assert(!mkdir(registry.c_str(),0700));
+        WinPortHandleReg key{registry+"/key"};
+        assert(!mkdir(key.dir.c_str(),0700));
+        if(restricted) assert(!chmod(registry.c_str(),0555));
+        auto save=[&](DWORD n){return WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,
+            REG_DWORD,(const BYTE*)&n,sizeof(n));};
+        assert(save(1)==ERROR_SUCCESS);
+        pid_t child=fork();
+        assert(child>=0);
+        if(!child){stopAfterWrite=true;save(2);_exit(71);}
+        int st=0;
+        assert(waitpid(child,&st,0)==child && WIFEXITED(st) && WEXITSTATUS(st)==70);
+        if(restricted) assert(!chmod(registry.c_str(),0700));
+        assert(WINPORT(RegDeleteKey)((HKEY)&key,nullptr)==ERROR_SUCCESS);
+    }
+}
+''')
+check('Shared registry values request owner preservation before replacement', part+src+r'''
+int main(){
+    registry="REG";
+    assert(!mkdir("REG",0700));
+    WinPortHandleReg key{"REG/key"};
+    assert(!mkdir(key.dir.c_str(),0700));
+    auto save=[&](DWORD n){return WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,
+        REG_DWORD,(const BYTE*)&n,sizeof(n));};
+    assert(save(1)==ERROR_SUCCESS);
+    assert(chmod("REG/key/v-setting",0660)==0);
+    auto contents=[](){
+        std::ifstream in("REG/key/v-setting");
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    assert(!ownerCalls);
+    struct stat prior{};
+    assert(!stat("REG/key/v-setting",&prior));
+    sharedInode=prior.st_ino;
+    foreign=true;
+    assert(save(2)==ERROR_ACCESS_DENIED);
+    assert(ownerCalls==1 && !regions && contents()=="setting\nDWORD\n1\n");
+    allowOwner=true;
+    assert(save(3)==ERROR_SUCCESS);
+    assert(ownerCalls==2 && !regions && contents()=="setting\nDWORD\n3\n");
+    foreign=false;
+    // Simulate unavailable staging roots for a link to another volume.
+    externalOnly=true;
+    assert(!rename("REG/key/v-setting","REG/key/internal"));
+    assert(!symlink("internal","REG/key/v-setting"));
+    assert(save(4)==ERROR_ACCESS_DENIED && contents()=="setting\nDWORD\n3\n");
+    assert(!unlink("REG/key/v-setting"));
+    assert(!rename("REG/key/internal","external"));
+    assert(!symlink("../../external","REG/key/v-setting"));
+    assert(save(5)==ERROR_SUCCESS && contents()=="setting\nDWORD\n5\n");
+}
+''')
 
 check('Registry type-only binary query', r'''
 #include <cassert>

@@ -114,6 +114,27 @@ inline bool IsAccessDeniedErrno()
 	return (errno==EACCES || errno==EPERM);
 }
 
+extern "C" int sdc_fchown(int fd, uid_t owner, gid_t group)
+{
+	if (fchown(fd, owner, group) == 0)
+		return 0;
+	if (!IsAccessDeniedErrno() || !TouchClientConnection(true))
+		return -1;
+	try {
+		ClientTransaction ct(SUDO_CMD_FCHOWN);
+		ct.SendFD(fd);
+		ct.SendPOD(owner);
+		ct.SendPOD(group);
+		const int error = ct.RecvInt();
+		if (!error)
+			return 0;
+		errno = error;
+	} catch (const std::exception &) {
+		errno = EIO;
+	}
+	return -1;
+}
+
 extern "C" int sudo_client_execute(const char *cmd, bool modify, bool no_wait)
 {
 	//this call doesnt require outside region demarkation, so ensure it now

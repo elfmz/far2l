@@ -28,6 +28,7 @@ extern "C" {
 		const char *sudo_app, const char *askpass_app,
 		const char *sudo_title, const char *sudo_prompt, const char *sudo_confirm);
 
+	int sdc_fchown(int fd, uid_t owner, gid_t group);
 	int sudo_main_askpass();
 	int sudo_main_dispatcher(int argc, char *argv[]);
 

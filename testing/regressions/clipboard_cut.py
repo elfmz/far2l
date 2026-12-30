@@ -157,12 +157,16 @@ int main(){
     emptyText=true;
     append.Copy(TRUE);
     assert(copied==L"stream");
+    copied.clear();
     assert(macroAppend() && copied==L"new");
+    copied.clear();
     grabAppend();
     assert(copied==L"new");
     emptyText=false;
     available=false;
+    copied.clear();
     assert(macroAppend() && copied==L"new");
+    copied.clear();
     grabAppend();
     assert(copied==L"new");
 

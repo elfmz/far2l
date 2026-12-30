@@ -1,4 +1,9 @@
 """Clipboard availability, synchronous failure and payload ownership without a system clipboard."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
 from native_test import ROOT, check, section
 
 backend = 'WinPort/src/Backend/'
@@ -172,3 +177,34 @@ int main(){
     assert(!errors && s_pending_clipboard_allocations==0);
 }
 ''')
+
+
+# Run the bundled WSL helper without accessing any clipboard.
+with tempfile.TemporaryDirectory() as tmp:
+    folder = Path(tmp)
+    commands = {
+        'wslpath': 'printf "%s" "path with spaces"',
+        'cscript.exe': '[ "$3" = "path with spaces" ] || exit 2\ncat',
+        'clip.exe': 'cat > received',
+    }
+    for name, command in commands.items():
+        tool = folder / name
+        tool.write_text(f'#!/bin/sh\n[ "$FAIL" != "{name}" ] || exit 1\n{command}\n')
+        tool.chmod(0o700)
+
+    def invoke(action, payload, fault=''):
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'], FAIL=fault)
+        return subprocess.run(['bash', ROOT / 'far2l/bootstrap/wslgclip.sh', action], input=payload,
+                              cwd=tmp, env=env, capture_output=True, timeout=5)
+
+    text = 'текст\n\n'
+    assert invoke('get', b'', 'cscript.exe').returncode != 0
+    assert invoke('get', b'', 'wslpath').returncode != 0
+    assert invoke('set', text.encode(), 'clip.exe').returncode != 0
+    empty = invoke('get', b'')
+    assert empty.returncode == 0 and not empty.stdout
+    read = invoke('get', text.encode('utf-16le'))
+    assert read.returncode == 0 and read.stdout == text.encode()
+    assert invoke('set', text.encode()).returncode == 0
+    assert (folder / 'received').read_bytes() == text.encode('utf-16le')
+    print('WSL clipboard helper exit status and text round trip passed')

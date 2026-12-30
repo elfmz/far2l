@@ -59,6 +59,32 @@ int main()
     std::ofstream("other") << "other writer";
     struct stat target{};
     assert(lstat("target", &target) == 0);
+    StageIO unsupported;
+    unsupported.rename_with_flags = [](int,const char*,const char*,bool) { errno=ENOTSUP; return -1; };
+    unsupported.link_entry = [](const char*,const char*) { errno=ENOTSUP; return -1; };
+    {
+        StagedFile stage("target", ApprovedDestination::Version(target), {}, unsupported);
+        assert(stage);
+        std::ofstream(stage.Path()) << "staged";
+        assert(!stage.Publish() && readText("target") == "prior");
+    }
+    {
+        StagedFile stage("only-create", {}, {}, unsupported);
+        std::ofstream(stage.Path()) << "first";
+        assert(stage.Publish() && readText("only-create") == "first");
+    }
+    assert(fs::create_directory("tree"));
+    assert(fs::create_directory("different"));
+    {
+        StagedFile stage("tree/target", {});
+        std::ofstream(stage.Path()) << "data";
+        const auto dir = fs::path(stage.Path()).parent_path();
+        fs::rename(dir, "relocated");
+        fs::create_directory_symlink("../different", dir);
+        std::ofstream("different/item") << "unrelated";
+        assert(!stage.Publish() && readText("different/item") == "unrelated");
+    }
+    assert(!fs::exists("tree/target") && fs::is_empty("relocated"));
     StageIO deny;
     deny.copy_acl = [](int,int) { errno = EACCES; return -1; };
     {

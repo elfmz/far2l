@@ -741,8 +741,9 @@ extern "C" {
 		// during a save. Linked values can reside on a different filesystem.
 		std::string parent = GetRegistrySubroot("");
 		struct stat root{};
-		if (approved.exists && (path != wph->dir + WINPORT_REG_DIV_VALUE + name
-				|| stat(parent.c_str(), &root) != 0 || root.st_dev != current.st_dev))
+		if (access(parent.c_str(), W_OK | X_OK) != 0 || (approved.exists
+				&& (path != wph->dir + WINPORT_REG_DIV_VALUE + name
+					|| stat(parent.c_str(), &root) != 0 || root.st_dev != current.st_dev)))
 			parent.clear();
 		StagedFile stage(path, approved, parent);
 		if (!stage) return ERROR_WRITE_FAULT;

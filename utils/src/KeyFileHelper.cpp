@@ -757,24 +757,21 @@ KeyFileHelper::~KeyFileHelper()
 static std::atomic<unsigned int> s_tmp_uniq{0};
 bool KeyFileHelper::Save(bool only_if_dirty)
 {
-	// A long-lived writer may outlast a transient read error. An explicit
-	// save can recover by loading a full snapshot before applying pending keys.
+	// A partial map cannot represent deletions or renames. Replay changes in
+	// order on a complete snapshot, only after an explicit save can reload it.
 	if (_load_failed) {
-		Sections current(_case_insensitive);
-		struct stat snapshot{};
-		if (!LoadKeyFile(_filename, snapshot, [&](const std::string &name) {
-				return current.Ensure(name);
-			}))
+		KeyFileHelper current(_filename, true, _case_insensitive);
+		current.DisableAutoSave();
+		if (!current.IsLoaded())
 			return false;
-		for (const auto &section : _kf.Enumeration()) {
-			auto *values = current.Ensure(section->first);
-			for (const auto &entry : section->second)
-				(*values)[entry.first] = entry.second;
-		}
-		_kf = std::move(current);
-		_filestat = snapshot;
+		for (const auto &apply : _pending)
+			apply(current);
+		_kf = std::move(current._kf);
+		_filestat = current._filestat;
+		_dirty = current._dirty;
 		_loaded = true;
 		_load_failed = false;
+		_pending.clear();
 	}
 	if (only_if_dirty && !_dirty)
 		return true;
@@ -847,6 +844,11 @@ bool KeyFileHelper::Save(bool only_if_dirty)
 
 bool KeyFileHelper::RemoveSection(const std::string &section)
 {
+	if (_load_failed)
+		_pending.emplace_back([section](KeyFileHelper &file) {
+			file.RemoveSection(section);
+		});
+
 	if (!_kf.Remove(section)) {
 		return false;
 	}
@@ -857,6 +859,11 @@ bool KeyFileHelper::RemoveSection(const std::string &section)
 
 size_t KeyFileHelper::RemoveSectionsAt(const std::string &parent_section)
 {
+	if (_load_failed)
+		_pending.emplace_back([parent_section](KeyFileHelper &file) {
+			file.RemoveSectionsAt(parent_section);
+		});
+
 	std::string prefix = parent_section;
 	if (prefix == "/") {
 		prefix.clear();
@@ -875,6 +882,11 @@ size_t KeyFileHelper::RemoveSectionsAt(const std::string &parent_section)
 
 void KeyFileHelper::RemoveKey(const std::string &section, const std::string &name)
 {
+	if (_load_failed)
+		_pending.emplace_back([section, name](KeyFileHelper &file) {
+			file.RemoveKey(section, name);
+		});
+
 	auto *vals = _kf.Find(section);
 	if (vals && vals->erase(name) != 0) {
 		_dirty = true;
@@ -886,6 +898,11 @@ void KeyFileHelper::RemoveKey(const std::string &section, const std::string &nam
 
 void KeyFileHelper::SetString(const std::string &section, const std::string &name, const std::string &value)
 {
+	if (_load_failed)
+		_pending.emplace_back([section, name, value](KeyFileHelper &file) {
+			file.SetString(section, name, value);
+		});
+
 	auto *s = _kf.Ensure(section);
 
 	auto it = FindValue(s, name);
@@ -906,6 +923,11 @@ void KeyFileHelper::SetString(const std::string &section, const std::string &nam
 {
 	if (!value) {
 		value = "";
+	}
+
+	if (_load_failed) {
+		SetString(section, name, std::string(value));
+		return;
 	}
 
 	auto *s = _kf.Ensure(section);
@@ -968,6 +990,11 @@ void KeyFileHelper::RenameSection(const std::string &src, const std::string &dst
 	if (src == dst) {
 		return;
 	}
+
+	if (_load_failed)
+		_pending.emplace_back([src, dst, recursed](KeyFileHelper &file) {
+			file.RenameSection(src, dst, recursed);
+		});
 
 	if (_kf.Rename(src, dst)) {
 		_dirty = true;

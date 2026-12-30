@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <functional>
 
 struct KeyFileCmp
 {
@@ -105,6 +106,7 @@ class KeyFileHelper : public KeyFileReadHelper
 	std::string _filename;
 	bool _dirty;
 	bool _auto_save = true;
+	std::vector<std::function<void(KeyFileHelper &)>> _pending;
 
 public:
 	KeyFileHelper(const std::string &filename, bool load = true, bool case_insensitive = false);

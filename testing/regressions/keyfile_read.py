@@ -117,6 +117,32 @@ int main(int argc, char **argv){
     }
     expect(KeyFileReadHelper("settings.ini").GetString("Display","Title")=="value",
            "failed load left existing settings intact");
+    // History replaces Lines and removes Extras in the same transaction.
+    std::ofstream("history.ini") << "[History]\nLines=old\nExtras=stale\n"
+        "[Trash]\nName=old\n[Trash/sub]\nName=old\n"
+        "[Source]\nKeep=yes\n[Source/sub]\nChild=1\n";
+    failRead=true;
+    KeyFileHelper history("history.ini");
+    assert(!history.IsLoaded());
+    history.SetString("History","Lines",L"fresh");
+    history.RemoveKey("History","Extras");
+    history.RemoveSectionsAt("Trash");
+    history.RemoveSection("Trash");
+    history.SetString("Trash","New","replacement");
+    history.SetString("Source","Before",std::string("value"));
+    history.RenameSection("Source","Dest",true);
+    history.RemoveKey("Dest","Before");
+    history.SetString("Source","After","value");
+    assert(!history.Save());
+    failRead=false;
+    assert(history.Save());
+    KeyFileReadHelper saved("history.ini");
+    assert(saved.GetString("History","Lines")=="fresh" && !saved.HasKey("History","Extras"));
+    assert(!saved.HasSection("Trash/sub") && !saved.HasKey("Trash","Name"));
+    assert(saved.GetString("Trash","New")=="replacement");
+    assert(saved.GetString("Dest","Keep")=="yes" && saved.GetString("Dest/sub","Child")=="1");
+    assert(!saved.HasKey("Dest","Before") && saved.GetString("Source","After")=="value");
+
     for (auto path: {"missing.ini", "empty.ini"}) {
         if (!strcmp(path,"empty.ini")) std::ofstream(path).close();
         KeyFileHelper writable(path);

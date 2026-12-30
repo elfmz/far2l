@@ -32,13 +32,17 @@ with tempfile.TemporaryDirectory() as temp:
         old = built / path.relative_to('lib/far2l')
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_bytes(b'old')
+        old.with_name('settings.ini').write_bytes(b'local')
     (built / 'keep').write_bytes(b'keep')
     subprocess.run(['cmake', '-S', tmp, '-B', build], check=True)
     assert not any((built / p.relative_to('lib/far2l')).exists() for p in paths)
+    assert all((built / p.relative_to('lib/far2l')).with_name('settings.ini').read_bytes() == b'local'
+               for p in paths)
     for prefix in (configured, override, Path(str(stage) + str(override))):
         for path in paths:
             (prefix / path).parent.mkdir(parents=True, exist_ok=True)
             (prefix / path).write_bytes(b'old')
+            (prefix / path).with_name('local.ini').write_bytes(b'local')
         (prefix / 'keep').write_bytes(b'keep')
     install = ['cmake', '--install', build, '--prefix', override, '--component']
     staged = Path(str(stage) + str(override))
@@ -66,7 +70,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert not any((staged / p).exists() for p in paths)
     assert (staged / 'lib/far2l/keep').read_bytes() == b'keep'
     assert (staged / 'keep').read_bytes() == b'keep'
+    assert all((staged / p).with_name('local.ini').read_bytes() == b'local' for p in paths)
     env.pop('DESTDIR')
     subprocess.run([*install, 'system'], env=env, check=True)
     assert all(not (override / p).exists() and (configured / p).is_file() for p in paths)
+    assert all((override / p).with_name('local.ini').read_bytes() == b'local' for p in paths)
     print(f'{len(paths)} plugin cleanup rules confined to the install prefix')

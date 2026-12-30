@@ -279,18 +279,20 @@ int main(int argc,char **argv){
     directorySyncs=0;
     assert(WriteListFile(root+"/new",entries,2) && directorySyncs==2);
     assert(unlink((root+"/new").c_str())==0);
-    directorySyncs=0;
-    failDirectorySync=1;
-    int previousRequests=requests;
-    assert(!WriteListFile(target,entries,2) && errno==EIO && requests==previousRequests);
-    assert(content().find("update")!=std::string::npos);
-    const auto recovery=root+"/.far2l-stage-fixture";
-    const auto saved=recovery+(std::filesystem::exists(recovery+"/item")?"/item":"/previous");
-    std::ifstream prior(saved);
-    assert(std::string(std::istreambuf_iterator<char>(prior),{})==old);
-    prior.close();
-    assert(!unlink(saved.c_str()) && !rmdir(recovery.c_str()));
-    std::ofstream(target)<<old;
+    for(int failure:{1,2}) {
+        directorySyncs=0;
+        failDirectorySync=failure;
+        const int previousRequests=requests;
+        assert(!WriteListFile(target,entries,2) && errno==EIO && requests==previousRequests);
+        assert(directorySyncs==2 && content().find("update")!=std::string::npos);
+        const auto recovery=root+"/.far2l-stage-fixture";
+        const auto saved=recovery+(std::filesystem::exists(recovery+"/item")?"/item":"/previous");
+        std::ifstream prior(saved);
+        assert(std::string(std::istreambuf_iterator<char>(prior),{})==old);
+        prior.close();
+        assert(!unlink(saved.c_str()) && !rmdir(recovery.c_str()));
+        std::ofstream(target)<<old;
+    }
     failDirectorySync=0;
     noLink=noRename=true;
     assert(!WriteListFile(target,entries,2) && content()==old);

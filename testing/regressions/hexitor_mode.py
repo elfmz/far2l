@@ -5,6 +5,7 @@ check('Hexitor mode changes release only successfully opened replacement handles
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
+#include <initializer_list>
 using DWORD = unsigned;
 using HANDLE = int;
 using UINT64 = uint64_t;
@@ -24,7 +25,7 @@ struct file {
     bool is_read_only(const wchar_t*) {return false;}
     void clear_read_only(const wchar_t*) {}
     DWORD open_file(bool write, HANDLE& h) {
-        assert(write);
+        assert(write != _rw_mode);
         if (error == ENOENT) return error;
         ++opened; h = 2; return 0;
     }
@@ -38,15 +39,23 @@ struct file {
 };
 ''' + section('plugins/hexitor/src/file.cpp', 'DWORD file::switch_mode()', 'DWORD file::read(') + r'''
 int main(){
-    file f;
-    error = EIO;
-    for (int retry = 0; retry < 3; ++retry) {
-        assert(f.switch_mode()==EIO && f._handle==1 && !f._rw_mode && f._size==5);
-        assert(opened==closed);
+    for (bool writable : {false, true}) {
+        file f;
+        f._rw_mode = writable;
+        opened = closed = 0;
+        error = EIO;
+        for (int retry = 1; retry <= 3; ++retry) {
+            assert(f.switch_mode() == EIO);
+            assert(f._handle == 1 && f._rw_mode == writable && f._size == 5);
+            assert(opened == retry && closed == retry);
+        }
+        error = ENOENT;
+        assert(f.switch_mode() == ENOENT);
+        assert(opened == 3 && closed == 3 && f._handle == 1);
+        error = 0;
+        assert(f.switch_mode() == 0);
+        assert(f._handle == 2 && f._rw_mode != writable && f._size == 8);
+        assert(opened == 4 && closed == 4);
     }
-    error = ENOENT;
-    assert(f.switch_mode()==ENOENT && opened==closed && f._handle==1);
-    error = 0;
-    assert(f.switch_mode()==0 && f._handle==2 && f._rw_mode && f._size==8 && opened==closed);
 }
 ''')

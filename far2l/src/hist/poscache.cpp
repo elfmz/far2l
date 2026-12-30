@@ -44,24 +44,32 @@ FilePositionCache::FilePositionCache(FilePositionCacheKind kind)
 	_kind(kind), _kf_path(InMyConfig((kind == FPCK_VIEWER) ? "history/viewer.pos" : "history/editor.pos"))
 {}
 
+static bool SavePositionEnabled(FilePositionCacheKind kind)
+{
+	return (kind == FPCK_VIEWER && Opt.ViOpt.SavePos) || (kind == FPCK_EDITOR && Opt.EdOpt.SavePos);
+}
+
 FilePositionCache::~FilePositionCache()
 {
 	CheckForSave();
+	// A disabled session cache must not publish its old snapshot at shutdown.
+	if (_kfh && !SavePositionEnabled(_kind))
+		_kfh->DisableAutoSave();
 }
 
 void FilePositionCache::ApplyElementsLimit()
 {
 	ConfigOptAssertLoaded();
-	int MaxPositionCache = Opt.MaxPositionCache;
+	const size_t limit = Opt.MaxPositionCache < 0 ? POSCACHE_MAX_ELEMENTS : Opt.MaxPositionCache;
 
-	if ((int)_kfh->SectionsCount() > MaxPositionCache + MaxPositionCache / 4 + 16) {
+	if (_kfh->SectionsCount() > limit + limit / 4 + 16) {
 		std::vector<std::string> sections = _kfh->EnumSections();
 		std::sort(sections.begin(), sections.end(), [&](const std::string &a, const std::string &b) -> bool {
 			return _kfh->GetULL(a, "TS", 0) < _kfh->GetULL(b, "TS", 0);
 		});
 
-		int cnt = (int)sections.size() - MaxPositionCache;
-		for (int i = 0; i < cnt; ++i) {
+		const size_t cnt = sections.size() - limit;
+		for (size_t i = 0; i < cnt; ++i) {
 			_kfh->RemoveSection(sections[i]);
 		}
 	}
@@ -75,8 +83,7 @@ void FilePositionCache::CheckForSave()
 	// If save is disabled then keep _kfh - it will serve as in memory
 	// storage for our instance lifetime or until user will enable saving.
 
-	if (_kfh
-			&& ((_kind == FPCK_VIEWER && Opt.ViOpt.SavePos) || (_kind == FPCK_EDITOR && Opt.EdOpt.SavePos))) {
+	if (_kfh && SavePositionEnabled(_kind)) {
 		if (_kfh->Save()) {
 			_kfh.reset();
 		}

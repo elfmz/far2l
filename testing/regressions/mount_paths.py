@@ -88,6 +88,13 @@ int main(int argc,char** argv){
         MountInfo damaged;
         if(damaged.Enum().size()!=1 || damaged.Enum()[0].path!="/")++errors;
     } catch(const std::out_of_range&){++errors;}
+    // Without a root record, a sibling must fall back to statfs, not /data.
+    std::ofstream("fixture")<<"remote /data nfs\n";
+    MountInfo partial;
+    assert(partial.GetFileSystem("/database").empty());
+    assert(partial.GetFileSystemMountPoint(L"/database").empty());
+    assert(partial.IsMultiThreadFriendly("/database"));
+    assert(partial.GetFileSystem("/data/")=="nfs");
     std::cerr<<"Incorrect mount results: "<<errors<<std::endl;
     assert(!errors);
 }

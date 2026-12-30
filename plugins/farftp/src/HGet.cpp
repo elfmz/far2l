@@ -3,6 +3,9 @@
 #include "Int.h"
 #include <StagedFile.h>
 #include <cerrno>
+#ifdef __APPLE__
+#include <sys/acl.h>
+#endif
 
 static bool ExportHost(FTPHost &host, const char *path, const struct stat *previous)
 {
@@ -19,8 +22,37 @@ static bool ExportHost(FTPHost &host, const char *path, const struct stat *previ
 	}
 
 	const auto approved = previous ? ApprovedDestination::Version(*previous) : ApprovedDestination{};
-	StagedFile stage(path, approved);
-	return stage && host.WriteINI(stage.Path().c_str()) && stage.Publish();
+	// A host export can contain account data. Keep the exporting user's
+	// private file rather than importing another file's owner or access list.
+	StageIO io;
+	io.set_mode = [](int fd, mode_t) { return fchmod(fd, 0600); };
+	io.copy_acl = [](int, int fd) { return fsync(fd); };
+	io.set_owner = [](const char *name, uid_t, gid_t) {
+		struct stat saved{};
+		if (lstat(name, &saved) != 0)
+			return -1;
+		if (saved.st_uid == geteuid() && (saved.st_mode & 0777) == 0600)
+			return 0;
+		errno = EACCES;
+		return -1;
+	};
+
+	StagedFile stage(path, approved, {}, io);
+	if (!stage || !host.WriteINI(stage.Path().c_str()))
+		return false;
+	const int fd = open(stage.Path().c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return false;
+	bool ready = fchmod(fd, 0600) == 0;
+#ifdef __APPLE__
+	// Darwin can inherit entries that are independent of the mode bits.
+	acl_t empty = acl_init(0);
+	ready = ready && empty && acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0;
+	if (empty)
+		acl_free(empty);
+#endif
+	ready = ready && fsync(fd) == 0;
+	return close(fd) == 0 && ready && stage.Publish();
 }
 
 int FTP::GetHostFiles(struct PluginPanelItem *PanelItem, int ItemsNumber, int Move, String &DestPath,

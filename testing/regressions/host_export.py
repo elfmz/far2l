@@ -17,8 +17,9 @@ check('Host export preserves an existing list and source on failed or skipped mo
 #include <filesystem>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <unistd.h>
-#include <filesystem>
+#ifdef __APPLE__
+#include <sys/acl.h>
+#endif
 #if __has_include("utils/src/StagedFile.cpp")
 #include "utils/src/StagedFile.cpp"
 #endif
@@ -150,7 +151,27 @@ int main(int argc,char** argv){
     replaceOnPrompt=true;
     assert(run(one)==0 && removed.empty() && content()=="other writer");
     replaceOnPrompt=false;
+    assert(chmod("out/item.ftp",0644)==0);
+#ifdef __APPLE__
+    assert(std::system("/bin/chmod +a 'everyone allow read' out/item.ftp")==0);
+    auto hasEntries=[](){
+        errno=0;
+        acl_t acl=acl_get_file("out/item.ftp",ACL_TYPE_EXTENDED);
+        if(!acl) {assert(errno==ENOENT);return false;}
+        acl_entry_t entry;
+        bool present=acl_get_entry(acl,ACL_FIRST_ENTRY,&entry)==0;
+        acl_free(acl);
+        return present;
+    };
+    assert(hasEntries());
+#endif
     assert(run(one,false)==1 && removed.empty());
+    struct stat savedHost{};
+    assert(stat("out/item.ftp",&savedHost)==0);
+    assert((savedHost.st_mode & 0777)==0600 && savedHost.st_uid==geteuid());
+#ifdef __APPLE__
+    assert(!hasEntries());
+#endif
     assert(content().find("Version=synthetic")!=std::string::npos);
     allowDelete=false; assert(run(one)==0 && !content().empty());
     allowDelete=true; assert(run(one)==1 && removed.size()==1 && removed[0]=="item.ftp");

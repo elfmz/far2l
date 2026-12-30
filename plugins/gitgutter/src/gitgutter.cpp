@@ -1033,8 +1033,13 @@ static bool RunEditorDiff(EditorInfo &ei, EditorState &st, std::string &out, std
 				unlink(st.temp_path.c_str());
 				st.temp_path.clear();
 			}
-			// Fall back for a missing baseline only. A failed write must be retried.
-			return !available && RunDiffCommand(st.repo_root, st.file, out, effective_baseline);
+			if (available)
+				return false; // Retry a failed temporary write on the next tick.
+			// An unborn HEAD has no fallback diff. Wait for the repository
+			// watcher or an editor change instead of running Git every tick.
+			if (!RunDiffCommand(st.repo_root, st.file, out, effective_baseline))
+				out.clear();
+			return true;
 		}
 		base_path = base_temp;
 	}

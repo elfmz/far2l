@@ -42,7 +42,7 @@ struct EditorState {
 };
 struct {std::string baseline="custom";} g_settings;
 static int disk, applied, reads;
-static bool missing;
+static bool missing, noHead;
 void QuoteCmdArgIfNeed(std::string &) {}
 bool FileExists(const std::string &) {return true;}
 bool GetRelativePath(const std::string &, const std::string &name, std::string &rel) {rel=name;return true;}
@@ -55,7 +55,7 @@ bool RunCommand(const std::string &cmd, std::string &out) {
     return true;
 }
 bool RunDiffCommand(const std::string &,const std::string &,std::string &out,std::string &) {
-    ++disk; out.clear(); return true;
+    ++disk; out.clear(); return !noHead;
 }
 std::wstring StrMB2Wide(const char *) {return L"custom";}
 void ApplyMarksToEditor(EditorState &st) {++applied;}
@@ -105,6 +105,19 @@ int main(int argc,char **argv) {
     EditorState untracked;
     update(untracked, EditorInfo{});
     assert(disk==1 && !untracked.dirty && std::filesystem::is_empty(folder));
+    // An unborn HEAD has neither a baseline nor a usable fallback diff.
+    g_settings.baseline="head";
+    noHead=true;
+    EditorState unborn;
+    update(unborn, EditorInfo{});
+    assert(!unborn.dirty && unborn.marks.empty() && disk==2);
+    assert(std::filesystem::is_empty(folder));
+    // The repository watcher marks the state dirty after the first commit.
+    noHead=missing=false;
+    unborn.dirty=true;
+    update(unborn, EditorInfo{});
+    assert(!unborn.dirty && unborn.marks=="diff" && disk==2);
+    assert(unlink(unborn.temp_path.c_str())==0);
     fail=0; std::string empty;
     assert(WriteTextToTempFile("",empty) && unlink(empty.c_str())==0);
 }

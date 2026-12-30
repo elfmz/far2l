@@ -75,6 +75,17 @@ int main(int argc, char **argv){
         auto n=child.path().filename().string();
         if(n.find(temp)==0)assert(n==temp+"1" || n==temp+"2");
     }
+    // Exhaust the collision budget. None of the occupied names belongs to this save.
+    const auto first = s_tmp_uniq.load() + 1;
+    for (unsigned i=0; i<32; ++i)
+        std::ofstream(temp + std::to_string(first+i)) << "occupied";
+    w.SetString("Display", "Title", "after collisions");
+    assert(!w.Save());
+    assert(KeyFileReadHelper("settings.ini").GetString("Display","Title")=="final");
+    for (unsigned i=0; i<32; ++i)
+        assert(contents(temp + std::to_string(first+i)) == "occupied");
+    assert(w.Save(true));
+    assert(KeyFileReadHelper("settings.ini").GetString("Display","Title")=="after collisions");
     assert(!errors);
 }
 ''')

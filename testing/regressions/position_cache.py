@@ -70,7 +70,7 @@ void checkPositions(FilePositionCacheKind kind){
     }
     expect(!failOnce && !KeyFileReadHelper("pos.ini").HasSection("other"),
            "enabled cache retries one failed save at shutdown");
-    for(int count:{3,-20,INT_MAX}){
+    for(int count:{0,1,3,-20,INT_MAX}){
         Opt.MaxPositionCache=count;
         {
             KeyFileHelper ini("pos.ini",false);
@@ -81,8 +81,12 @@ void checkPositions(FilePositionCacheKind kind){
         FilePositionCache c(kind);
         c.AddPosition(L"new",p);
         KeyFileReadHelper result("pos.ini");
-        expect(result.SectionsCount()==(count==3 ? 4u : 22u),"bounded eviction and invalid limits");
-        assert(result.HasSection("21") && result.HasSection("new"));
+        // The limit is applied before the current position is appended.
+        const size_t retained = count >= 0 && count <= 3 ? size_t(count) : 21u;
+        expect(result.SectionsCount() == retained + 1, "bounded eviction and invalid limits");
+        assert(result.HasSection("new"));
+        for (size_t i=1; i<=21; ++i)
+            assert(result.HasSection(std::to_string(i)) == (i > 21 - retained));
     }
     Opt.MaxPositionCache=2048;
 }

@@ -129,6 +129,20 @@ class PythonClipboard(unittest.TestCase):
         self.get.OpenPlugin(0, 0)
         self.assertEqual(self.target.read_bytes(), self.content)
 
+    def test_payload_is_owned_after_close(self):
+        expected = bytes(self.clip.payload[GNOME])
+        self.clip.payload[URI] = b''
+        copied = []
+
+        def consume(payload):
+            self.assertFalse(self.clip.open)
+            self.assertFalse(self.clip.borrowed)
+            copied.append(payload)
+
+        self.get.CopyFiles = consume
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(copied, [expected])
+
     def test_gnome_source_alias(self):
         del self.clip.payload[URI]
         os.link(self.source, self.target)

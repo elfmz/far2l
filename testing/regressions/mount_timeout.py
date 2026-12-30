@@ -70,6 +70,12 @@ int main(int argc,char** argv){
     int errors=0;
     // A failed launch must balance its pending count before the next menu.
     failStart=true;
+    auto points = std::make_shared<Mountpoints>();
+    points->resize(1);
+    auto worker = new ThreadedStatFS(points, 0);
+    assert(points->pending.cnt == 1 && s_mount_info_threads.load() == 1);
+    worker->Start(); // self-deletes on launch failure
+    assert(points->pending.cnt == 0 && s_mount_info_threads.load() == 0);
     MountInfo failed(true);
     assert(failed.Enum().size()==3 && s_mount_info_threads.load()==0);
     for(const auto &mount : failed.Enum()) assert(mount.bad && !mount.total);

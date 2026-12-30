@@ -15,7 +15,7 @@ check('Key file read errors and snapshot consistency', r'''
 #include "os_call.hpp"
 
 static int sleeps, reads, errors;
-static bool failRead, retry, rewrite;
+static bool failRead, retry, rewrite, shortRead;
 // Model a filesystem reporting subsecond changes even on coarse test volumes.
 static int metadataMode;
 static void stamp(struct stat *st){
@@ -41,6 +41,10 @@ int test_stat(const char *path,struct stat *st){
 int test_sleep(unsigned){++sleeps;return 0;}
 ssize_t test_read(int f,void *b,size_t n){
     ++reads;
+    if (shortRead) {
+        if (reads == 1) return ::read(f, b, n - 1);
+        return 0;
+    }
     if(failRead){errno=EIO;return -1;}
     if(rewrite && reads==1){
         const auto count=::read(f,b,n-3);
@@ -80,6 +84,13 @@ int main(int argc, char **argv){
     KeyFileReadHelper dir(".editorconfig");
     expect(!dir.IsLoaded() && !reads && !sleeps,"directory is not a settings file");
     std::ofstream("settings.ini")<<"[Display]\nTitle=value\n";
+    // A readable prefix followed by an early EOF is not a complete snapshot.
+    shortRead = true;
+    reads = sleeps = 0;
+    KeyFileReadHelper partial("settings.ini");
+    assert(!partial.IsLoaded() && !partial.HasSection("Display"));
+    assert(reads == 2 && sleeps == 0);
+    shortRead = false;
     failRead=true;reads=sleeps=0;
     KeyFileReadHelper bad("settings.ini");
     expect(!bad.IsLoaded() && reads==1 && sleeps==0,"persistent read error is not retried");

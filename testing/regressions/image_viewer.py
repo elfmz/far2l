@@ -118,19 +118,29 @@ int main(){
 
 check('A failed start must not wait on destruction', r'''
 #include <cassert>
+#include <cstdio>
 int waits;
 void CheckedCloseFD(int&) {}
 struct ExecAsync {
-    bool _started = false;
+    bool _started = false, canStart = false;
+    bool StartThread() {return canStart;}
+    bool Start();
     int _kill_fd[2] = {-1, -1};
     void Wait() { ++waits; }
     ~ExecAsync();
 };
-''' + section('utils/src/ExecAsync.cpp', 'ExecAsync::~ExecAsync()', 'void ExecAsync::AddArgument(') + r'''
+''' + section('utils/src/ExecAsync.cpp', 'ExecAsync::~ExecAsync()', 'void ExecAsync::AddArgument(') +
+      section('utils/src/ExecAsync.cpp', 'bool ExecAsync::Start()', 'void ExecAsync::Kill(') + r'''
 int main() {
-    { ExecAsync failed; }
+    { ExecAsync failed; assert(!failed.Start()); }
     assert(waits == 0);
-    { ExecAsync active; active._started = true; }
+    {
+        ExecAsync retry;
+        assert(!retry.Start());
+        retry.canStart = true;
+        assert(retry.Start());
+        assert(!retry.Start()); // A duplicate request must not detach the active worker.
+    }
     assert(waits == 1);
 }
 ''')

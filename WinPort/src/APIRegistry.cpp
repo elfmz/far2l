@@ -53,8 +53,8 @@ static std::string GetRegistrySubroot(const char *sub)
 	return rv;
 }
 
-// If every staging root is on another volume, writers share a lock on
-// the key directory. Only an exclusive holder may reclaim interrupted work.
+// Fallback writers share the key lock until close. Only RegDeleteKey takes
+// the exclusive lock to reclaim interrupted writes and remove the workspace.
 class RegistryKeyLock
 {
 	int _fd = -1;
@@ -66,8 +66,6 @@ public:
 	{
 		if (_fd != -1) {
 			const int error = errno;
-			if (!_work.empty() && flock(_fd, LOCK_EX | LOCK_NB) == 0)
-				unlinkat(_fd, _work.c_str(), AT_REMOVEDIR);
 			close(_fd);
 			errno = error;
 		}
@@ -120,8 +118,9 @@ public:
 			if (!fstat(fd, &dir) && dir.st_uid == geteuid() && !(dir.st_mode & 0077)
 					&& fstatat(fd, "previous", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
 					&& fstatat(fd, "candidate", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT) {
+				// The writer may have transferred ownership of item before it stopped.
 				if (!fstatat(fd, "item", &item, AT_SYMLINK_NOFOLLOW) && S_ISREG(item.st_mode)
-						&& item.st_uid == geteuid() && item.st_nlink == 1)
+						&& item.st_nlink == 1)
 					unlinkat(fd, "item", 0);
 				if (!fstatat(scan, name, &named, AT_SYMLINK_NOFOLLOW)
 						&& named.st_dev == dir.st_dev && named.st_ino == dir.st_ino)
@@ -131,7 +130,6 @@ public:
 		}
 		closedir(listing);
 		unlinkat(_fd, _work.c_str(), AT_REMOVEDIR);
-		_work.clear();
 	}
 };
 

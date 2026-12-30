@@ -22,6 +22,7 @@ part=r'''
 static int ownerCalls, regions;
 static bool foreign, allowOwner, readonlyRoot, stopAfterWrite, externalOnly;
 static bool separateTemp, failData, competing;
+static bool stopBeforeUnlock, stopAfterOwner;
 static int registryDevice(const char *p, struct stat *st) {
     int r=stat(p,st);
     if(!r && separateTemp && !strcmp(p,"scratch")) ++st->st_dev;
@@ -49,7 +50,11 @@ int sdc_fchown(int fd,uid_t owner,gid_t){
     assert(regions>0 && owner==otherOwner());
     struct stat item{};
     assert(!fstat(fd,&item) && S_ISREG(item.st_mode) && item.st_ino!=sharedInode);
-    if(allowOwner){assignedInode=item.st_ino;return 0;}
+    if(allowOwner){
+        assignedInode=item.st_ino;
+        if(stopAfterOwner) _exit(72);
+        return 0;
+    }
     errno=EPERM;
     return -1;
 }
@@ -106,7 +111,22 @@ template<class T> struct AutoWinPortHandle {
 std::string Wide2MB(LPCWSTR s){return std::string(s,s+wcslen(s));}
 void Wide2MB(LPCWSTR s, std::string &out, bool){out=Wide2MB(s);}
 void StrWide2MB(const std::wstring &s,std::string& out, bool){out.assign(s.begin(),s.end());}
-''' + lock
+static int closeKey(int fd){
+    if(stopBeforeUnlock) raise(SIGSTOP);
+    return close(fd);
+}
+static int registryFstatAt(int fd,const char *name,struct stat *st,int flags){
+    int rc=fstatat(fd,name,st,flags);
+    // The interrupted child transferred its staged file to the value owner.
+    if(!rc && foreign && !strcmp(name,"item")) st->st_uid=otherOwner();
+    return rc;
+}
+#define close closeKey
+#define fstatat registryFstatAt
+''' + lock + r'''
+#undef fstatat
+#undef close
+'''
 end=r'''
 int main(int argc,char **argv){
     registry = argv[1];
@@ -158,7 +178,7 @@ check('Registry write and error handling',part+src+end)
 
 lookup = section(reg, 'static std::string LookupIndexedRegItem(', 'void RegEscape(')
 delete = section(reg, 'LONG WINPORT(RegDeleteKey)(', 'LONG WINPORT(RegDeleteValue)(')
-check('Interrupted registry write leaves the key removable', part+r'''
+check('Concurrent registry saves and recovery after interruption', part+r'''
 #define WINPORT_REG_DIV_KEY "/k-"
 std::string HKDir(HKEY h){return ((WinPortHandleReg*)h)->dir;}
 void AppendAndRectifyPath(std::string &,const char*, LPCWSTR){abort();}
@@ -166,28 +186,54 @@ int RemoveRegistryFile(const char *p){return unlink(p);}
 ''' + lookup + delete + src.replace('os.close();', 'os.close(); if(stopAfterWrite) { if(separateTemp) raise(SIGSTOP); _exit(70); }') + r'''
 int main(){
     assert(!mkdir("scratch",0700));
-    for(bool restricted:{true,false}){
+    enum { NORMAL, FALLBACK, TRANSFERRED };
+    for(auto scenario:{NORMAL,FALLBACK,TRANSFERRED}){
+        const bool restricted=scenario!=NORMAL;
         separateTemp=readonlyRoot=restricted;
-        registry=restricted ? "readonly" : "normal";
+        registry=scenario==TRANSFERRED ? "shared" : (restricted ? "readonly" : "normal");
         assert(!mkdir(registry.c_str(),0700));
         WinPortHandleReg key{registry+"/key"};
         assert(!mkdir(key.dir.c_str(),0700));
         if(restricted) assert(!chmod(registry.c_str(),0555));
-        auto save=[&](DWORD n){return WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,
+        auto save=[&](DWORD n,LPCWSTR name=L"setting"){return WINPORT(RegSetValueEx)((HKEY)&key,name,0,
             REG_DWORD,(const BYTE*)&n,sizeof(n));};
         assert(save(1)==ERROR_SUCCESS);
+        int st=0;
+        if(scenario==FALLBACK) {
+            // A finishing writer must still allow a save to a different value.
+            pid_t writer=fork();
+            assert(writer>=0);
+            if(!writer){stopBeforeUnlock=true;_exit(save(2)==ERROR_SUCCESS ? 0 : 1);}
+            assert(waitpid(writer,&st,WUNTRACED)==writer && WIFSTOPPED(st));
+            const auto result=save(3,L"other");
+            assert(!kill(writer,SIGCONT));
+            assert(waitpid(writer,&st,0)==writer && WIFEXITED(st) && WEXITSTATUS(st)==0);
+            assert(result==ERROR_SUCCESS && !unlink((key.dir+"/v-other").c_str()));
+        }
+        foreign=allowOwner=scenario==TRANSFERRED;
+        if(foreign) {
+            struct stat prior{};
+            assert(!chmod((key.dir+"/v-setting").c_str(),0660));
+            assert(!stat((key.dir+"/v-setting").c_str(),&prior));
+            sharedInode=prior.st_ino;
+        }
         pid_t child=fork();
         assert(child>=0);
-        if(!child){stopAfterWrite=true;save(2);_exit(71);}
-        int st=0;
-        if(restricted) {
+        if(!child){
+            stopAfterOwner=scenario==TRANSFERRED;
+            stopAfterWrite=!stopAfterOwner;
+            save(2);
+            _exit(71);
+        }
+        if(scenario==FALLBACK) {
             assert(waitpid(child,&st,WUNTRACED)==child && WIFSTOPPED(st));
             const auto result=WINPORT(RegDeleteKey)((HKEY)&key,nullptr);
             assert(kill(child,SIGCONT)==0);
             assert(result==ERROR_ACCESS_DENIED);
             assert(std::filesystem::exists(key.dir+"/v-setting"));
         }
-        assert(waitpid(child,&st,0)==child && WIFEXITED(st) && WEXITSTATUS(st)==70);
+        assert(waitpid(child,&st,0)==child && WIFEXITED(st));
+        assert(WEXITSTATUS(st)==(scenario==TRANSFERRED ? 72 : 70));
         if(restricted) {
             assert(!chmod(registry.c_str(),0700));
             assert(!LookupIndexedRegItem(key.dir,WINPORT_REG_DIV_VALUE,0).empty());

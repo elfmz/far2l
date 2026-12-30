@@ -43,6 +43,19 @@ with tempfile.TemporaryDirectory() as temp:
     install = ['cmake', '--install', build, '--prefix', override, '--component']
     staged = Path(str(stage) + str(override))
     env = dict(os.environ, DESTDIR=str(stage))
+    # A packager may use DESTDIR with the configured prefix and no --prefix.
+    packaged = Path(str(stage) + str(configured))
+    default_install = ['cmake', '--install', build]
+    assert not packaged.exists()
+    subprocess.run(default_install, env=env, check=True)
+    assert (packaged / 'lib/far2l/keep').read_bytes() == b'keep'
+    assert not any((packaged / p).exists() for p in paths)
+    for path in paths:
+        (packaged / path).parent.mkdir(parents=True, exist_ok=True)
+        (packaged / path).write_bytes(b'old')
+    subprocess.run(default_install, env=env, check=True)
+    assert not any((packaged / p).exists() for p in paths)
+    assert all((folder / p).is_file() for folder in (configured, override, staged) for p in paths)
     subprocess.run([*install, 'base'], env=env, check=True)
     assert all((staged / p).is_file() for p in paths)
     for _ in range(2):

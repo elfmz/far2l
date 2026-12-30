@@ -31,36 +31,14 @@ def _publish_new(path, target):
     src, dst = os.fsencode(path), os.fsencode(target)
     if sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
         rc = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
-    elif sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
+    elif sys.platform.startswith(('linux', 'freebsd')) and hasattr(libc, 'renameat2'):
         rc = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
     else:
-        return _copy_exclusive(path, target)
+        # Writing the public name with 'xb' exposes partial data on interruption.
+        raise OSError(errno.ENOTSUP, 'No atomic no-replace operation')
     if rc:
         code = ctypes.get_errno()
-        if code in (errno.ENOTSUP, errno.ENOSYS, errno.EINVAL):
-            return _copy_exclusive(path, target)
         raise OSError(code, os.strerror(code))
-
-
-def _copy_exclusive(path, target):
-    # Portable fallback for volumes without hard links or no-replace rename.
-    with open(path, 'rb') as reader:
-        writer = open(target, 'xb')
-        created = None
-        try:
-            with writer:
-                created = os.fstat(writer.fileno())
-                shutil.copyfileobj(reader, writer)
-                writer.flush()
-                if writer.tell() != os.fstat(reader.fileno()).st_size:
-                    raise OSError('Incomplete publication')
-                os.fsync(writer.fileno())
-            if not os.path.samestat(created, os.lstat(target)):
-                raise OSError('Destination changed during publication')
-        except OSError:
-            if created is not None and os.path.samestat(created, os.lstat(target)):
-                os.unlink(target)
-            raise
 
 
 def _open_stage(path, target, is_new):

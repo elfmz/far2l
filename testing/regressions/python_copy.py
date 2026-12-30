@@ -1,4 +1,5 @@
 """Run Python Clip SET/GET on disposable panels without loading far2lc or a desktop clipboard."""
+import ctypes
 import errno
 import logging
 import os
@@ -223,18 +224,45 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.content)
         self.assertEqual(acl(), prior)
 
-    def test_portable_exclusive_copy(self):
+    def test_without_atomic_creation(self):
         publish = self.get.CopyFiles.__globals__['_publish_new']
-        with patch.object(sys, 'platform', 'freebsd14'), patch('os.link', side_effect=OSError(errno.ENOTSUP, 'links')):
-            publish(self.source, self.target)
-            self.assertEqual(self.target.read_bytes(), self.content)
-            with self.assertRaises(FileExistsError):
-                publish(self.source, self.target)
-            self.target.unlink()
-            with patch('os.fsync', side_effect=OSError(errno.EIO, 'failed sync')):
-                with self.assertRaises(OSError):
+        with patch.object(sys, 'platform', 'freebsd14'), patch.object(ctypes, 'CDLL', return_value=object()), \
+                patch('os.link', side_effect=OSError(errno.ENOTSUP, 'links')):
+            # An interrupted second copy to the public path used to leave partial data.
+            with patch('shutil.copyfileobj', side_effect=KeyboardInterrupt):
+                with self.assertRaises(OSError) as caught:
                     publish(self.source, self.target)
+            self.assertEqual(caught.exception.errno, errno.ENOTSUP)
             self.assertFalse(self.target.exists())
+            self.target.write_bytes(b'other writer')
+            with self.assertRaises(OSError):
+                publish(self.source, self.target)
+            self.assertEqual(self.target.read_bytes(), b'other writer')
+
+    def test_freebsd_exclusive_rename(self):
+        def rename(old_dir, old, new_dir, new, flags):
+            self.assertEqual((old_dir, new_dir, flags), (-100, -100, 1))
+            self.assertEqual(Path(os.fsdecode(old)).read_bytes(), self.content)
+            self.assertFalse(os.path.lexists(new))
+            os.rename(old, new)
+            return 0
+        with patch.object(sys, 'platform', 'freebsd15'), patch.object(ctypes, 'CDLL', return_value=SimpleNamespace(renameat2=rename)), \
+                patch('os.link', side_effect=OSError(errno.ENOTSUP, 'links')):
+            self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual(self.source.read_bytes(), self.content)
+
+    def test_interrupted_staging(self):
+        def interrupt(reader, writer):
+            writer.write(reader.read(2))
+            writer.flush()
+            self.assertFalse(self.target.exists())
+            raise KeyboardInterrupt
+        with patch('shutil.copyfileobj', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.get.CopyFiles(self.clip.payload[URI])
+        self.assertEqual(list(self.right.iterdir()), [])
+        self.assertEqual(self.source.read_bytes(), self.content)
 
     @unittest.skipUnless(sys.platform == 'darwin', 'uses macOS access control lists')
     def test_new_file_inherits_file_only_acl(self):

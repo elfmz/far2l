@@ -15,12 +15,20 @@ check('Key file temporary name collisions and close failures', r'''
 #include "os_call.hpp"
 
 static int errors, closeFailures;
-static bool failClose;
+static bool failClose, failPublish;
+int test_rename(const char *from, const char *to) {
+    if (failPublish) {
+        errno = EACCES;
+        return -1;
+    }
+    return ::rename(from, to);
+}
 int test_close(int fd){
     int r=::close(fd);
     if(!r && failClose){++closeFailures;errno=EIO;return -1;}
     return r;
 }
+#define rename test_rename
 #define close test_close
 #include "utils/src/KeyFileHelper.cpp"
 #include "utils/src/ScopeHelpers.cpp"
@@ -31,6 +39,7 @@ int test_close(int fd){
 #include "utils/src/utils.cpp"
 void Panic(const char*, ...) noexcept {std::abort();}
 #undef close
+#undef rename
 static void expect(bool ok,const char* condition) {
     if(!ok){++errors;std::cerr<<"FAILED "<<condition<<std::endl;}
 }
@@ -53,6 +62,10 @@ int main(int argc, char **argv){
     assert(w.Save());
     w.SetString("Display","Title","final");
     const auto previous=contents("settings.ini");
+    failPublish=true;
+    const bool renamed=w.Save();
+    failPublish=false;
+    expect(!renamed && contents("settings.ini")==previous, "retain previous settings after rename failure");
     failClose=true;
     const bool saved=w.Save();
     failClose=false;

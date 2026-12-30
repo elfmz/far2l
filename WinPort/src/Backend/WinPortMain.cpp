@@ -239,6 +239,7 @@ extern "C" void WinPortHelp()
 			"\t--nomaximize - dont maximize window upon launch even if its has saved maximized state (only for GUI backend)\n"
 			"\t--size=WxH - set initial window size in characters (only for GUI backend)\n"
 			"\t--clipboard=SCRIPT - use external clipboard handler script that implements get/set text clipboard data via its stdin/stdout\n"
+			"\t    For an empty clipboard, get must exit 0 with no output. A nonzero exit means a read error.\n"
 			"\n"
 			"All options (except -h and -u) also can be set via the FAR2L_ARGS environment variable\n"
 			" (for example: export FAR2L_ARGS=\"--tty\" to start far2l in tty mode by default)\n");

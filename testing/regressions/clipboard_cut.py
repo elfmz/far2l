@@ -27,7 +27,7 @@ enum {FALSE,TRUE,KEY_SHIFTDEL,KEY_SHIFTNUMDEL,KEY_SHIFTDECIMAL,KEY_CTRLINS,KEY_C
       KEY_CTRLX,KEY_CTRLD,FEDITOR_MARKINGBLOCK,FEDITOR_MARKINGVBLOCK,FEDITOR_LOCKMODE,FEDITLINE_PASSWORDMODE};
 enum Fault {OK,OPEN,WRITE,CLOSE,READ} fault;
 enum { CF_UNICODETEXT };
-bool available;
+bool available, emptyText;
 std::wstring copied;
 int closed=0,errors=0;
 struct Clipboard {
@@ -39,7 +39,7 @@ struct Clipboard {
     }
     std::optional<std::wstring> Paste(){
         if (!available || fault == READ) return {};
-        return L"old";
+        return emptyText ? L"" : L"old";
     }
     bool IsFormatAvailable(int) { return available; }
 ''' + append + r'''
@@ -154,6 +154,13 @@ int main(){
     assert(macroAppend() && copied==L"oldnew");
     grabAppend();
     assert(copied==L"old\nnew");
+    emptyText=true;
+    append.Copy(TRUE);
+    assert(copied==L"stream");
+    assert(macroAppend() && copied==L"new");
+    grabAppend();
+    assert(copied==L"new");
+    emptyText=false;
     available=false;
     assert(macroAppend() && copied==L"new");
     grabAppend();

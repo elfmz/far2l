@@ -115,6 +115,14 @@ int main(){
         if(bool(got)!=(error==OK||error==FLUSH)) ++errors;
         WINPORT(ClipboardFree)(got);
     }
+    ExtClipboardBackend failed("sh -c 'exit 1' fixture");
+    for(UINT fmt:{CF_UNICODETEXT,CF_TEXT}) {
+        assert(!failed.OnClipboardGetData(fmt));
+        auto blank=empty.OnClipboardGetData(fmt);
+        assert(blank && WINPORT(ClipboardSize)(blank)==(fmt==CF_TEXT ? 1 : sizeof(wchar_t)));
+        assert(fmt==CF_TEXT ? !*static_cast<char *>(blank) : !*static_cast<wchar_t *>(blank));
+        WINPORT(ClipboardFree)(blank);
+    }
     // CopyWithHtml offers HTML before text. Ignore this optional format, then accept the text.
     assert(empty.OnClipboardSetData(CF_HTML,text)==text && !empty.OnClipboardGetData(CF_HTML));
     WINPORT(ClipboardFree)(wide);

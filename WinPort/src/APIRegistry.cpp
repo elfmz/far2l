@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <sstream>
 #include <mutex>
 #include <atomic>
 #include <memory>
@@ -428,7 +429,7 @@ static LONG RegValueDeserialize(const std::string &tip, const std::string &s, LP
 	return RegValueDeserializeBinary(s.c_str(), lpData, lpcbData);
 }
 
-static void RegValueSerializeBinary(std::ofstream &os, const BYTE *lpData, DWORD cbData)
+static void RegValueSerializeBinary(std::ostream &os, const BYTE *lpData, DWORD cbData)
 {
 	os << std::hex;
 	char tmp[8];
@@ -441,7 +442,7 @@ static void RegValueSerializeBinary(std::ofstream &os, const BYTE *lpData, DWORD
 	}
 }
 
-static void RegValueSerialize(std::ofstream &os, DWORD Type, const VOID *lpData, DWORD cbData)
+static void RegValueSerialize(std::ostream &os, DWORD Type, const VOID *lpData, DWORD cbData)
 {
 	static_assert(sizeof(DWORD) == sizeof(unsigned int ), "bad DWORD size");
 	static_assert(sizeof(DWORD64) == sizeof(unsigned long long), "bad DWORD64 size");
@@ -718,6 +719,64 @@ extern "C" {
 			nullptr, nullptr, lpType, lpData, lpcbData);
 	}
 
+	// Only used for a new value when all available staging roots are on
+	// another device. Move a failed output locally before removing anything.
+	static bool CreateRegistryValue(const std::string &path, const std::string &bytes)
+	{
+		const auto folder = path.substr(0, path.rfind('/') + 1);
+		std::string recovery = folder + "v-.failed-";
+		RandomStringAppend(recovery, 16, 16, RNDF_ALNUM);
+		const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0666);
+		if (fd < 0)
+			return false;
+		size_t pos = 0;
+		while (pos < bytes.size()) {
+			const auto n = write(fd, bytes.data() + pos, bytes.size() - pos);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			pos+= n;
+		}
+		const bool complete = pos == bytes.size() && fsync(fd) == 0;
+		struct stat created{};
+		const bool known = fstat(fd, &created) == 0;
+		const bool closed = close(fd) == 0;
+		if (!known || !ApprovedDestination::Version(created).Matches(path))
+			return false;
+		if (complete && closed)
+			return true;
+		std::string quarantine;
+		if (StageRename(AT_FDCWD, path.c_str(), recovery.c_str(), false) != 0) {
+			if (errno != ENOTSUP && errno != ENOSYS && errno != EINVAL)
+				return false;
+			// A private directory is needed only for cleanup on systems
+			// without exclusive rename. It never contains an active write.
+			quarantine = folder + ".failed-XXXXXX";
+			if (!mkdtemp(quarantine.data()))
+				return false;
+			recovery = quarantine + "/item";
+			if (rename(path.c_str(), recovery.c_str()) != 0) {
+				rmdir(quarantine.c_str());
+				return false;
+			}
+		}
+		struct stat moved{};
+		if (lstat(recovery.c_str(), &moved) == 0 && moved.st_dev == created.st_dev
+				&& moved.st_ino == created.st_ino && moved.st_size == created.st_size
+				&& moved.st_mtim.tv_sec == created.st_mtim.tv_sec && moved.st_mtim.tv_nsec == created.st_mtim.tv_nsec) {
+			unlink(recovery.c_str());
+		} else if (StageRename(AT_FDCWD, recovery.c_str(), path.c_str(), false) != 0) {
+			if (link(recovery.c_str(), path.c_str()) == 0)
+				unlink(recovery.c_str());
+			else
+				fprintf(stderr, "Registry value retained at '%s'\n", recovery.c_str());
+		}
+		if (!quarantine.empty())
+			rmdir(quarantine.c_str());
+		return false;
+	}
+
 	LONG WINPORT(RegSetValueEx)(
 			HKEY         hKey,
 			LPCWSTR      lpValueName,
@@ -739,13 +798,23 @@ extern "C" {
 		if (!approved.CaptureRegularFile(path, current))
 			return ERROR_ACCESS_DENIED;
 
-		// RegDeleteKey only enumerates registry entries. Never stage inside a
-		// key, even when the REG root is read-only and the key is writable.
-		auto usable = [&](const std::string &dir) {
+		// Resolve key links as well as value links. A linked key may reside on
+		// another volume even if the value itself is a regular file.
+		const auto slash = path.rfind('/');
+		std::unique_ptr<char, decltype(&free)> dir(realpath(path.substr(0, slash + 1).c_str(), nullptr), &free);
+		struct stat key{};
+		if (!dir || stat(dir.get(), &key))
+			return ERROR_ACCESS_DENIED;
+		const std::string physical = std::string(dir.get()) + "/";
+		path = physical + path.substr(slash + 1);
+
+		// RegDeleteKey enumerates only registry entries. Never leave a staging
+		// directory inside a key when a writer exits before publication.
+		auto usable = [&](const std::string &candidate) {
 			struct stat st{};
-			return !dir.empty() && access(dir.c_str(), W_OK | X_OK) == 0
-				&& stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)
-				&& (!approved.exists || st.st_dev == current.st_dev);
+			return !candidate.empty() && access(candidate.c_str(), W_OK | X_OK) == 0
+				&& stat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode)
+				&& st.st_dev == key.st_dev;
 		};
 		std::string parent = GetRegistrySubroot("");
 		if (!usable(parent))
@@ -753,14 +822,22 @@ extern "C" {
 		if (!usable(parent))
 			parent = InMyTemp();
 		if (!usable(parent)) {
-			// A resolved value link can point to another volume. Only use
-			// its directory if it is outside the physical registry tree.
-			if (path == wph->dir + WINPORT_REG_DIV_VALUE + name)
-				return ERROR_ACCESS_DENIED;
-			parent = path.substr(0, path.rfind('/') + 1);
 			std::unique_ptr<char, decltype(&free)> root(realpath(GetRegistrySubroot("").c_str(), nullptr), &free);
-			if (!root || parent.find(std::string(root.get()) + "/") == 0 || !usable(parent))
+			if (root && physical.find(std::string(root.get()) + "/") != 0 && usable(physical))
+				parent = physical;
+			else if (approved.exists)
 				return ERROR_ACCESS_DENIED;
+			else {
+				// No same-volume scratch space. Finish serialization before
+				// creating a new value with the key's own ACL and umask.
+				std::ostringstream buffer;
+				buffer << name << '\n';
+				RegValueSerialize(buffer, dwType, lpData, cbData);
+				buffer << '\n';
+				if (!buffer || !CreateRegistryValue(path, buffer.str()))
+					return ERROR_WRITE_FAULT;
+				return ERROR_SUCCESS;
+			}
 		}
 
 		// Transfer ownership on the same descriptor that received the ACL.

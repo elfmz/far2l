@@ -1,7 +1,7 @@
 """Failed writes preserve the previous legacy registry value."""
-from native_test import section, check
+from native_test import ROOT, section, check
 reg='WinPort/src/APIRegistry.cpp'
-src=section(reg,'void RegEscape(', 'void RegUnescape(') +section(reg,'static void RegValueSerializeBinary(', 'extern "C" {')+section(reg,'LONG WINPORT(RegSetValueEx)(', 'LONG WINPORT(RegQueryInfoKey)(')
+src=section(reg,'void RegEscape(', 'void RegUnescape(') +section(reg,'static void RegValueSerializeBinary(', 'extern "C" {')+section(reg,'static bool CreateRegistryValue(' if 'static bool CreateRegistryValue(' in (ROOT/reg).read_text() else 'LONG WINPORT(RegSetValueEx)(', 'LONG WINPORT(RegQueryInfoKey)(')
 part=r'''
 #include <cassert>
 #include <csignal>
@@ -10,11 +10,35 @@ part=r'''
 #include <fstream>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <filesystem>
+#include <memory>
+#include <fcntl.h>
 #include <dirent.h>
 #include <unistd.h>
 #include "sudo.h"
+#include <RandomString.h>
+void RandomStringAppend(std::string &out,size_t,size_t,unsigned int){out+="fixture";}
 static int ownerCalls, regions;
 static bool foreign, allowOwner, readonlyRoot, stopAfterWrite, externalOnly;
+static bool separateTemp, failData, competing;
+static int registryDevice(const char *p, struct stat *st) {
+    int r=stat(p,st);
+    if(!r && separateTemp && !strcmp(p,"scratch")) ++st->st_dev;
+    return r;
+}
+static ssize_t controlledWrite(int fd, const void *buf, size_t count){
+    if(!failData) return write(fd,buf,count);
+    if(competing) {
+        std::ofstream("pending")<<"other";
+        assert(!rename("pending","REG/key/v-setting"));
+    }
+    errno=ENOSPC;
+    return -1;
+}
+static int controlledRename(const char *from,const char *to){
+    if(separateTemp && !strncmp(to,"scratch/",8)) {errno=EXDEV;return -1;}
+    return rename(from,to);
+}
 static uid_t otherOwner() {return geteuid()==0 ? 1 : 0;}
 void sudo_client_region_enter(){++regions;}
 void sudo_client_region_leave(){--regions;}
@@ -39,6 +63,9 @@ static int registryFstat(int fd,struct stat *st){
     return rc;
 }
 static int registryChown(const char *,uid_t,gid_t){errno=EPERM;return -1;}
+#define stat(p,s) registryDevice(p,s)
+#define write(fd,p,n) controlledWrite(fd,p,n)
+#define rename controlledRename
 #define fstat registryFstat
 #define lstat registryStat
 #define lchown registryChown
@@ -58,7 +85,8 @@ static std::string registry;
 std::string InMyConfig(const char*,bool){return ".";}
 std::string InMyTemp(const char*){return "scratch";}
 static int checkAccess(const char *path,int mode){
-    if ((readonlyRoot && registry==path) ||
+    if ((separateTemp && (registry==path || !strcmp(path,"."))) ||
+            (readonlyRoot && registry==path) ||
             (externalOnly && (registry==path || !strcmp(path,".") || !strcmp(path,"scratch")))) {
         errno=EACCES;
         return -1;
@@ -194,6 +222,30 @@ int main(){
 }
 ''')
 
+check('Cross-volume cleanup and a linked registry key',part+src+r'''
+int main(){
+    registry="REG";
+    assert(!mkdir("REG",0700) && !mkdir("scratch",0700) && !mkdir("REG/key",0700));
+    WinPortHandleReg key{"REG/key"};
+    auto save=[&](DWORD n){return WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,
+        REG_DWORD,(const BYTE*)&n,sizeof(n));};
+    const char *path="REG/key/v-setting";
+    separateTemp=failData=true;
+    assert(save(1)==ERROR_WRITE_FAULT && !std::filesystem::exists(path));
+    competing=true;
+    assert(save(2)==ERROR_WRITE_FAULT);
+    std::string other;
+    std::ifstream(path)>>other;
+    assert(other=="other" && !unlink(path));
+    failData=competing=false;
+    assert(save(3)==ERROR_SUCCESS);
+    assert(!rename("REG/key","external") && !symlink("../external","REG/key"));
+    assert(save(4)==ERROR_SUCCESS);
+    std::ifstream in(path);
+    std::string v{std::istreambuf_iterator<char>(in),{}};
+    assert(v=="setting\nDWORD\n4\n");
+}
+''')
 check('Registry type-only binary query', r'''
 #include <cassert>
 #include <cstring>

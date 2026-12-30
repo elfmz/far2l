@@ -63,6 +63,13 @@ int main(int argc,char** argv){
     assert(mounts.GetFileSystem("/data")=="nfs");
     assert(mounts.GetFileSystem("/data/a")=="nfs");
     assert(mounts.GetFileSystem("/data/app/x")=="tmpfs");
+    assert(mounts.GetFileSystemMountPoint(L"/") == "/");
+    assert(mounts.GetFileSystemMountPoint(L"/data/app") == "/data/app");
+    assert(mounts.GetFileSystemMountPoint(L"/data/app/dir") == "/data/app");
+    assert(mounts.GetFileSystemMountPoint(L"/database/a") == "/");
+    assert(mounts.GetFileSystem("/data/apple") == "nfs");
+    assert(!mounts.IsMultiThreadFriendly("/data/apple"));
+    assert(mounts.IsMultiThreadFriendly("/data/app/dir"));
     int errors=0;
     if(mounts.GetFileSystem("/database/a")!="rootfs")++errors;
     if(mounts.GetFileSystemMountPoint(L"/data/apple")!="/data")++errors;

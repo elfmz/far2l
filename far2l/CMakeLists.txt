@@ -28,6 +28,7 @@ src/farwinapi.cpp
 src/fileattr.cpp
 src/filediff.cpp
 src/fileedit.cpp
+src/FileLinkDetector.cpp
 src/fileedit2options.cpp
 src/filefilter.cpp
 src/filefilterparams.cpp

@@ -20,6 +20,10 @@ static bool failRead, retry, rewrite;
 static int metadataMode;
 static void stamp(struct stat *st){
     if (!metadataMode) return;
+    if (metadataMode == 4) {
+        st->st_mtim = {1700000000, reads * 1000L};
+        return;
+    }
     st->st_mtim = {1700000000, reads && metadataMode==1 ? 800000000L : 100000000L};
     st->st_ctim = {1700000000, reads && metadataMode==2 ? 800000000L : 100000000L};
     st->st_atim = {1700000000, reads ? 800000000L : 100000000L};
@@ -114,6 +118,14 @@ int main(int argc, char **argv){
         expect(snapshot.GetString("Display","Title")== (rewrite ? "other" : "fresh"),"mixed INI generation");
         expect(sleeps==(rewrite ? 1 : 0),"retry only writes, not access time changes");
     }
+    // A continuously changing file cannot keep the caller asleep indefinitely.
+    metadataMode = 4;
+    rewrite = false;
+    reads = sleeps = 0;
+    KeyFileReadHelper unstable("settings.ini");
+    assert(!unstable.IsLoaded() && reads == 4 && sleeps == 3);
+    metadataMode = 0;
+    assert(KeyFileReadHelper("settings.ini").IsLoaded());
     assert(!errors);
 }
 ''')

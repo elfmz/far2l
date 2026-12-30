@@ -187,6 +187,16 @@ def verify(home):
             else:
                 port.DeleteConsoleImage.assert_not_called()
             manager.info.DialogFree.assert_called_once()
+    # A supported file still needs the next handler if the backend rejects the image.
+    port.SetConsoleImage.return_value = False
+    other = Mock(return_value=object())
+    manager.plugins = [img, NS(Plugin=NS(OpenFilePlugin=other))]
+    manager.info.DialogRun = run
+    callbacks.clear()
+    port.SetConsoleImage.reset_mock()
+    manager.OpenFilePlugin('rejected', None, 0, 0)
+    assert port.SetConsoleImage.called
+    other.assert_called_once()
     config = configparser.ConfigParser()
     config.read(plugins / 'plugins.ini')
     assert all(name in config['plugins'] for name in ('uimgimage', 'uimgpdf'))

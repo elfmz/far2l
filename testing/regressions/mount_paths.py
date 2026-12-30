@@ -74,6 +74,15 @@ int main(int argc,char** argv){
     if(mounts.GetFileSystem("/database/a")!="rootfs")++errors;
     if(mounts.GetFileSystemMountPoint(L"/data/apple")!="/data")++errors;
     if(!mounts.IsMultiThreadFriendly("/database/a"))++errors;
+    // A longer match can precede its parent. A truncated intervening line
+    // must not hide valid records that follow it.
+    std::ofstream("fixture")<<"tmpfs /data/app tmpfs\nremote /bad\nremote /data nfs\ntmpfs / rootfs\n";
+    MountInfo reversed;
+    assert(reversed.Enum().size()==3);
+    assert(reversed.GetFileSystem("/data/app/dir")=="tmpfs");
+    assert(reversed.GetFileSystemMountPoint(L"/data/apple")=="/data");
+    assert(reversed.GetFileSystemMountPoint(L"/bad/file")=="/");
+    assert(!reversed.IsMultiThreadFriendly("/data/apple"));
     std::ofstream("fixture")<<"remote /incomplete\ntmpfs / rootfs\n";
     try {
         MountInfo damaged;

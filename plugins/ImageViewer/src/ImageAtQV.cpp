@@ -12,8 +12,8 @@ class ImageAtQV : public Threaded
 {
 	std::condition_variable _cond;
 	std::mutex _mtx;
-	volatile bool _exiting{false};
-	volatile bool _changing{true};
+	bool _exiting{false};
+	std::atomic<bool> _changing{true};
 
 	std::string _cur_file;
 	SMALL_RECT _cur_area{-1, -1, -1, -1};

@@ -453,10 +453,7 @@ bool ImageViewAtFull::ShowExifInfo()
 
 	ToolExec exiftool(CancelFlag());
 	exiftool.AddArguments("exiftool", "-charset", "UTF8", "-g", "--", CurFile());
-	if (!exiftool.Run(CurFile(), CurFileSizeStr(), "exiftool", "Reading EXIF metadata...")) {
-		return false;
-	}
-	if (exiftool.ExecError() != 0) {
+	if (exiftool.Run(CurFile(), CurFileSizeStr(), "exiftool", "Reading EXIF metadata...") != ImageOpResult::OK) {
 		return false;
 	}
 
@@ -500,10 +497,7 @@ void ImageViewAtFull::ShowGpsInfo()
 	ToolExec exiftool(CancelFlag());
 	exiftool.AddArguments("exiftool", "-n", "-T", "-GPSLatitude", "-GPSLongitude", "--", CurFile());
 
-	if (!exiftool.Run(CurFile(), CurFileSizeStr(), "exiftool", "Reading GPS metadata...")) {
-		return;
-	}
-	if (exiftool.ExecError() != 0) {
+	if (exiftool.Run(CurFile(), CurFileSizeStr(), "exiftool", "Reading GPS metadata...") != ImageOpResult::OK) {
 		return;
 	}
 

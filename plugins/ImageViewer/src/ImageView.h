@@ -1,6 +1,7 @@
 #pragma once
 #include "Image.h"
 #include "WinCompat.h"
+#include <atomic>
 #include <cstdio>
 #include <string>
 #include <unordered_set>
@@ -13,7 +14,7 @@ enum class ImageOpResult { OK, FAILED, CANCELLED };
 
 class ImageView
 {
-	volatile bool *_cancel{nullptr};
+	const std::atomic<bool> *_cancel{nullptr};
 
 	std::string _render_file, _tmp_file, _file_size_str;
 	std::vector<std::pair<std::string, bool> > _all_files;
@@ -54,7 +55,7 @@ protected:
 	virtual void DenoteInfoAndPan(const std::string &info, const std::string &pan);
 	bool CurFileSelected() const { return _all_files[_cur_file].second; }
 	const std::string &CurFile() const { return _all_files[_cur_file].first; }
-	volatile bool *CancelFlag() const { return _cancel; }
+	const std::atomic<bool> *CancelFlag() const { return _cancel; }
 	const std::string &CurFileSizeStr() const { return _file_size_str; }
 
 public:
@@ -66,7 +67,7 @@ public:
 
 	std::unordered_set<std::string> GetSelection() const;
 
-	ImageOpResult Setup(SMALL_RECT &rc, volatile bool *cancel = nullptr);
+	ImageOpResult Setup(SMALL_RECT &rc, const std::atomic<bool> *cancel = nullptr);
 
 	void Home();
 	bool Iterate(bool forward);

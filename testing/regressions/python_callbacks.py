@@ -45,10 +45,10 @@ check('Do not call a Python method with an incomplete argument tuple', r'''
 #include <initializer_list>
 using PyObject = int;
 enum Fault { MISSING, TUPLE, ARGUMENT, INSERT, OK } fault;
-static int refs, calls;
+static int calls;
 static PyObject method, args, arg, result;
-PyObject *acquire(PyObject *o) { ++refs; return o; }
-void Py_DECREF(PyObject *o) { assert(o && refs > 0); --refs; }
+PyObject *acquire(PyObject *o) { assert(*o == 0); ++*o; return o; }
+void Py_DECREF(PyObject *o) { assert(o && *o == 1); --*o; }
 void Py_XDECREF(PyObject *o) { if (o) Py_DECREF(o); }
 PyObject *PyObject_GetAttrString(PyObject *, const char *) {
     return fault == MISSING ? nullptr : acquire(&method);
@@ -84,7 +84,7 @@ int main() {
         auto *out = bridge.invoke(1, static_cast<void *>(nullptr));
         assert(out == (mode == OK ? &result : nullptr));
         Py_XDECREF(out);
-        assert(refs == 0);
+        assert(method == 0 && args == 0 && arg == 0 && result == 0);
     }
     assert(calls == 1);
 }

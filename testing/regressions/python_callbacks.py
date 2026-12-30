@@ -37,3 +37,55 @@ int main(){
     assert(!locks && !invalid && released==3 && calls==6);
 }
 ''')
+
+check('Do not call a Python method with an incomplete argument tuple', r'''
+#include <cassert>
+#include <cstdarg>
+#include <cstddef>
+#include <initializer_list>
+using PyObject = int;
+enum Fault { MISSING, TUPLE, ARGUMENT, INSERT, OK } fault;
+static int refs, calls;
+static PyObject method, args, arg, result;
+PyObject *acquire(PyObject *o) { ++refs; return o; }
+void Py_DECREF(PyObject *o) { assert(o && refs > 0); --refs; }
+void Py_XDECREF(PyObject *o) { if (o) Py_DECREF(o); }
+PyObject *PyObject_GetAttrString(PyObject *, const char *) {
+    return fault == MISSING ? nullptr : acquire(&method);
+}
+bool PyCallable_Check(PyObject *) { return true; }
+PyObject *PyTuple_New(int) { return fault == TUPLE ? nullptr : acquire(&args); }
+PyObject *PyLong_FromLong(long) { return fault == ARGUMENT ? nullptr : acquire(&arg); }
+int PyTuple_SetItem(PyObject *tuple, int, PyObject *value) {
+    assert(tuple && value);
+    Py_DECREF(value);  // SetItem takes ownership even on failure.
+    return fault == INSERT ? -1 : 0;
+}
+PyObject *PyObject_CallObject(PyObject *, PyObject *tuple) {
+    assert(tuple && fault == OK);
+    ++calls;
+    return acquire(&result);
+}
+struct Bridge {
+    PyObject *pyPluginManager = &method;
+''' + section('plugins/python/src/python.cpp', '    PyObject *pycall(', '    void vcall(') + r'''
+    PyObject *invoke(int count, ...) {
+        va_list list;
+        va_start(list, count);
+        auto *out = pycall("sample", count, list);
+        va_end(list);
+        return out;
+    }
+};
+int main() {
+    Bridge bridge;
+    for (auto mode : {MISSING, TUPLE, ARGUMENT, INSERT, OK}) {
+        fault = mode;
+        auto *out = bridge.invoke(1, static_cast<void *>(nullptr));
+        assert(out == (mode == OK ? &result : nullptr));
+        Py_XDECREF(out);
+        assert(refs == 0);
+    }
+    assert(calls == 1);
+}
+''')

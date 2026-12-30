@@ -143,6 +143,17 @@ int main(int argc, char **argv){
     assert(saved.GetString("Dest","Keep")=="yes" && saved.GetString("Dest/sub","Child")=="1");
     assert(!saved.HasKey("Dest","Before") && saved.GetString("Source","After")=="value");
 
+    // A removal alone can become dirty only when the old key is reloaded.
+    failRead=true;
+    KeyFileHelper deletion("history.ini");
+    assert(!deletion.IsLoaded());
+    deletion.RemoveKey("History","Lines");
+    failRead=false;
+    assert(deletion.Save(true));
+    KeyFileReadHelper afterDelete("history.ini");
+    assert(!afterDelete.HasKey("History","Lines"));
+    assert(afterDelete.GetString("Dest","Keep")=="yes");
+
     // Distinguish an unreadable link from a confirmed missing file on retry.
     std::ofstream("retry.ini") << "[Old]\nUnused=old\n";
     failRead=true;

@@ -29,6 +29,7 @@ class TTYFar2lClipboardBackend : public IClipboardBackend
 		SetDataThread(TTYFar2lClipboardBackend *backend, UINT format, const void *data, uint32_t len);
 		virtual ~SetDataThread();
 
+		bool Start();
 		void WaitCompletion() { WaitThread(); }
 		bool Cancelled() const { return _cancel; }
 		bool Pending() const { return _pending; }

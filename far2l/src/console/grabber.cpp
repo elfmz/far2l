@@ -196,8 +196,12 @@ void Grabber::CopyGrabbedArea(bool append)
 
 	if (clip.Open()) {
 		if (append) {
-			auto tmp = clip.Paste();
-			if (tmp && !tmp->empty()) {
+			auto tmp = clip.PasteForAppend();
+			if (!tmp) {
+				clip.Close();
+				return;
+			}
+			if (!tmp->empty()) {
 				if (tmp->back() != '\n') {
 					tmp->push_back('\n');
 				}

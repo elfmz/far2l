@@ -63,6 +63,7 @@ public:
 	bool CopyWithHtml(const std::wstring &Data, const char *Html);
 
 	std::optional<std::wstring> Paste(bool *IsVertical = nullptr);
+	std::optional<std::wstring> PasteForAppend();
 
 private:
 	bool AddData(UINT FormatType, const void *Data, size_t Size);

@@ -12,10 +12,13 @@
 #include <cstring>
 #if defined(__linux__)
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #include <sys/xattr.h>
 #elif defined(__APPLE__)
+#include <sys/mount.h>
 #include <copyfile.h>
 #elif defined(__FreeBSD__)
+#include <sys/mount.h>
 #include <sys/acl.h>
 #endif
 
@@ -88,6 +91,21 @@ inline int Rename(int from, const char *item, int to, const char *name, bool exc
 #else
 	errno = ENOTSUP;
 	return -1;
+#endif
+}
+
+// FAT directory permissions come from the mount mask, not mkdirat's mode.
+inline bool UsesMountMask(int dir)
+{
+#if defined(__linux__)
+	struct statfs fs{};
+	return fstatfs(dir, &fs) == 0 && (fs.f_type == 0x4d44 || fs.f_type == 0x2011bab0); // MSDOS, exFAT
+#elif defined(__APPLE__) || defined(__FreeBSD__)
+	struct statfs fs{};
+	return fstatfs(dir, &fs) == 0 && (!strcmp(fs.f_fstypename, "msdos")
+			|| !strcmp(fs.f_fstypename, "msdosfs") || !strcmp(fs.f_fstypename, "exfat"));
+#else
+	return false;
 #endif
 }
 
@@ -213,8 +231,8 @@ public:
 			return false;
 		}
 		struct stat dir{};
-		if (fstat(_dir, &dir) != 0 || dir.st_uid != geteuid() || (dir.st_mode & 0077) || !SameDirectory()) {
-			_keep = true;
+		if (fstat(_dir, &dir) != 0 || dir.st_uid != geteuid() || !SameDirectory()
+				|| ((dir.st_mode & 0077) && !UsesMountMask(_dir))) {
 			errno = ESTALE;
 			return false;
 		}
@@ -245,7 +263,8 @@ public:
 				errno = ESTALE;
 				return false;
 			}
-			if (fchmod(out, before.st_mode & 0777) || CopyAccessACL(readable.Valid() ? int(readable) : int(original), out))
+			const int acl_source = readable.Valid() ? int(readable) : int(original);
+			if (fchmod(out, before.st_mode & 0777) || ListSave::CopyAccessACL(acl_source, out))
 				return false;
 		}
 		struct stat written{};

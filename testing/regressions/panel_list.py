@@ -22,6 +22,33 @@ check('Panel list streaming, encoding, write failure and publication', r'''
 
 static int published, requests, writes, failOn;
 static bool noDir, noLink, noExchange, noRename, lostCandidate;
+static unsigned mask;
+static bool foreignDir;
+static int dirStat(int fd,struct stat *st) {
+    int rc=fstat(fd,st);
+    if(!rc && S_ISDIR(st->st_mode)){
+        st->st_mode|=mask;
+        if(foreignDir) ++st->st_uid;
+    }
+    return rc;
+}
+#if defined(__linux__)
+#include <sys/vfs.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__)
+#include <sys/mount.h>
+#endif
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+static int fatStat(int fd, struct statfs *st) {
+#ifdef __linux__
+    st->f_type=0x4d44;
+#else
+    strcpy(st->f_fstypename,"msdos");
+#endif
+    return 0;
+}
+#define fstatfs(fd,st) fatStat(fd,st)
+#endif
+#define fstat(fd,st) dirStat(fd,st)
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
@@ -72,6 +99,8 @@ static int makeLink(int from,const char *item,int to,const char *name,int flags)
 #define linkat makeLink
 #define openat createAt
 #include "WinPort/src/sudo/PublishList.h"
+#undef fstat
+#undef fstatfs
 #undef openat
 #undef linkat
 #undef syscall
@@ -222,6 +251,18 @@ int main(int argc,char **argv){
     assert(!WriteListFile(target,entries,2) && errno==EMFILE);
     noDir=false;
     assert(!std::filesystem::exists(root+"/.far2l-stage-fixture"));
+    foreignDir=true;
+    assert(!WriteListFile(target,entries,2) && content()==old);
+    foreignDir=false;
+    assert(!std::filesystem::exists(root+"/.far2l-stage-fixture"));
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+    for(unsigned extra:{0055,0077}) {
+        mask=extra;
+        assert(WriteListFile(root+"/fat",entries,2));
+        assert(unlink((root+"/fat").c_str())==0);
+    }
+    mask=0;
+#endif
     moveStage=true;
     assert(!WriteListFile(target,entries,2) && !moveStage && content()==old);
     assert(std::filesystem::is_empty(root+"/moved"));

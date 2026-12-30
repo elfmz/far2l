@@ -348,6 +348,10 @@ class PluginManager:
         rc = None
         for plugin in self.plugins:
             plugin = plugin.Plugin.OpenFilePlugin(self, self.info, ffi, ffic, Name, Data, DataSize, OpMode)
+            if plugin is True:
+                # The modal handler already displayed the file. The native
+                # OpenFilePlugin API uses -2 to stop without opening a panel.
+                return -2
             if plugin is not False:
                 rc = id(plugin)
                 self.openplugins[rc] = plugin

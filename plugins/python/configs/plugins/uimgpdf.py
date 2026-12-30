@@ -73,7 +73,7 @@ WP_IMGTF_MIRROR_V       =0x08  # flip image vertically
 
 class Plugin(PluginBase):
     label = "Python PDF view"
-    openFrom = ["PLUGINSMENU", "COMMANDLINE", "VIEWER"]
+    openFrom = ["PLUGINSMENU", "COMMANDLINE", "EDITOR", "VIEWER"]
 
     def adv(self, cmd, par):
         self.info.AdvControl(
@@ -87,20 +87,6 @@ class Plugin(PluginBase):
         data = self.ffi.new("SMALL_RECT *")
         self.adv(self.ffic.ACTL_GETFARRECT, data)
         return data
-
-    @staticmethod
-    def OpenFilePlugin(parent, info, ffi, ffic, Name, Data, DataSize, OpMode):
-        name = ffi.string(ffi.cast("wchar_t *", Name))
-        try:
-            img = Image.open(name)
-        except:
-            log.debug(f"unsupported image type fqname=%s", fqname)
-            return False
-        self = Plugin(parent, info, ffi, ffic)
-        try:
-            self.View(name, img)
-        finally:
-            return False
 
     def OpenPlugin(self, OpenFrom, Item):
         if OpenFrom == 5:
@@ -118,22 +104,18 @@ class Plugin(PluginBase):
             log.debug(f"unsupported open from {OpenFrom}")
             return
 
-        try:
-            self.View(fqname)
-        except Exception:
-            log.exception('uimgpdf')
-        finally:
-            return
+        if fqname:
+            try:
+                self.View(fqname)
+            except Exception:
+                log.exception('uimgpdf')
 
     def PageToImage(self, doc, canvas_w, canvas_h, pageno):
         page = doc.Page(pageno)
-        width = int(page.width())
-        height = int(page.height())
-        log.debug('page: %d size: %dx%d', pageno, width, height)
         try:
-            #data = page.thumbnail(nbytes=False, raw=True, bitmap=False)
-            #if data[1] is None:
-            #    log.debug('no thumbnail')
+            width = int(page.width())
+            height = int(page.height())
+            log.debug('page: %d size: %dx%d', pageno, width, height)
             bmp = page.render(0, 0, width, height, 0, 0)
             try:
                 img = bmp.image()
@@ -162,33 +144,33 @@ class Plugin(PluginBase):
             return
         log.debug("backend cell size %dx%d and caps:0x%08X", wgi.PixPerCell.X, wgi.PixPerCell.Y, wgi.Caps)
 
-        WINPORT_IMAGE_ID = self.ffi.new('char[]', b"uimage")
-
+        if PDFium is None:
+            log.error("PDFium is unavailable")
+            return
         try:
             dll = PDFium()
+            doc = dll.document(fqname.encode(), self.ffi.NULL)
         except Exception:
-            log.traceback('PDFium create failed')
-        password = self.ffi.NULL
-        log.debug('File: %s', fqname)
-        try:
-            doc = dll.document(fqname.encode(), password)
-        except IOError as ex:
-            log.error('Error: %s [%s]', ex.errno, ex.args)
+            log.exception("Cannot open PDF")
             return
 
-        area = self.GetFarRect()
-        imgarea = self.ffi.new("SMALL_RECT *", (0, 0, area.Right, area.Bottom-1))
-        canvas_w = imgarea.Right * wgi.PixPerCell.X
-        canvas_h = imgarea.Bottom * wgi.PixPerCell.Y
+        try:
+            self._show_document(doc, winport, wgi)
+        finally:
+            close = getattr(doc, 'close', None)
+            if close:
+                close()
 
+    def _show_document(self, doc, winport, wgi):
+        WINPORT_IMAGE_ID = self.ffi.new('char[]', b"uimage")
         self.pageno = -1
         self.rgb_img_buf = None
-        self.firsttime = True
 
         def ShowImage():
-            if not self.firsttime:
+            nonlocal installed
+            if installed:
                 winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
-            self.firsttime = False
+                installed = False
             rc = winport.SetConsoleImage(
                 self.ffi.NULL,
                 WINPORT_IMAGE_ID,
@@ -198,6 +180,7 @@ class Plugin(PluginBase):
                 canvas_h,
                 self.rgb_img_buf
             )
+            installed = bool(rc)
             log.debug(f'ShowImage:{rc}')
 
         def DialogProc(hDlg, Msg, Param1, Param2):
@@ -211,7 +194,6 @@ class Plugin(PluginBase):
                 dlg.SetFocus(dlg.ID_image)
                 log.debug("initdialog")
             elif Msg == self.ffic.DN_CLOSE:
-                winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
                 log.debug("close")
             elif Msg == self.ffic.DN_BTNCLICK:
                 pass
@@ -230,7 +212,7 @@ class Plugin(PluginBase):
                 elif Param2 == self.ffic.KEY_ESC:
                     pass
                 elif Param2 == self.ffic.KEY_PGUP:
-                    pageno = self.pageno
+                    pageno = abs(self.pageno)
                     if pageno > 1:
                         pageno -= 1
                     else:
@@ -239,7 +221,7 @@ class Plugin(PluginBase):
                     log.debug(f'pgup pageno:{self.pageno}')
                     return 1
                 elif Param2 == self.ffic.KEY_PGDN:
-                    pageno = self.pageno+1
+                    pageno = abs(self.pageno) + 1
                     if pageno > doc.PageCount():
                         pageno = 1
                     self.pageno = -pageno
@@ -272,6 +254,14 @@ class Plugin(PluginBase):
             area = self.GetFarRect()
             log.debug("area L:%d T:%d R:%d B:%d", area.Left, area.Top, area.Right, area.Bottom)
 
+            imgarea = self.ffi.new("SMALL_RECT *", (0, 0, area.Right, area.Bottom-1))
+            canvas_w = imgarea.Right * wgi.PixPerCell.X
+            canvas_h = imgarea.Bottom * wgi.PixPerCell.Y
+            if canvas_w <= 0 or canvas_h <= 0:
+                return
+            # A resize closes the previous dialog and removes its console image.
+            self.pageno = -abs(self.pageno)
+            installed = False
             b = DialogBuilder(
                 self,
                 _DialogProc,
@@ -289,7 +279,14 @@ class Plugin(PluginBase):
             )
             dlg = b.build_nobox(0, 0, area.Right+1, area.Bottom)
 
-            res = self.info.DialogRun(dlg.hDlg)
-            self.info.DialogFree(dlg.hDlg)
+            try:
+                res = self.info.DialogRun(dlg.hDlg)
+            finally:
+                try:
+                    if installed:
+                        winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
+                finally:
+                    self.info.DialogFree(dlg.hDlg)
+                    self.rgb_img_buf = None
             if res != 999:
                 break

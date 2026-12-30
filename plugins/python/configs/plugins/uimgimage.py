@@ -86,17 +86,25 @@ class Plugin(PluginBase):
 
     @staticmethod
     def OpenFilePlugin(parent, info, ffi, ffic, Name, Data, DataSize, OpMode):
-        name = ffi.string(ffi.cast("wchar_t *", Name))
+        if Name:
+            name = ffi.string(ffi.cast("wchar_t *", Name))
+            return bool(Plugin(parent, info, ffi, ffic)._show_file(name))
+        return False
+
+    def _show_file(self, name):
+        if not name:
+            return
         try:
             img = Image.open(name)
-        except:
-            log.debug(f"unsupported image type fqname=%s", fqname)
-            return False
-        self = Plugin(parent, info, ffi, ffic)
+        except Exception:  # Pillow also raises decoder-specific errors, e.g. DecompressionBombError
+            log.debug("Unsupported image format")
+            return
         try:
-            self.View(name, img)
+            return self.View(name, img)
+        except Exception:
+            log.exception("Image viewer failed")
         finally:
-            return False
+            img.close()
 
     def OpenPlugin(self, OpenFrom, Item):
         if OpenFrom == 5:
@@ -113,15 +121,7 @@ class Plugin(PluginBase):
         else:
             log.debug(f"unsupported open from {OpenFrom}")
             return
-        try:
-            img = Image.open(fqname)
-        except:
-            log.debug(f"unsupported image type fqname=%s", OpenFrom, fqname)
-            return
-        try:
-            self.View(fqname, img)
-        finally:
-            return
+        self._show_file(fqname)
 
     def View(self, name, img):
         winport = self.ffi.cast("struct WINPORTDECL *", far2lc.WINPORT())
@@ -140,7 +140,10 @@ class Plugin(PluginBase):
 
         WINPORT_IMAGE_ID = self.ffi.new('char[]', b"uimage")
 
+        displayed = False
+
         def ShowImage():
+            nonlocal displayed, installed
             rc = winport.SetConsoleImage(
                 self.ffi.NULL,
                 WINPORT_IMAGE_ID,
@@ -150,6 +153,8 @@ class Plugin(PluginBase):
                 canvas_h,
                 rgb_img_buf
             )
+            installed = installed or bool(rc)
+            displayed = displayed or installed
 
         def DialogProc(hDlg, Msg, Param1, Param2):
             if Msg == self.ffic.DN_ENTERIDLE:
@@ -157,7 +162,6 @@ class Plugin(PluginBase):
             elif Msg == self.ffic.DN_INITDIALOG:
                 log.debug("initdialog")
             elif Msg == self.ffic.DN_CLOSE:
-                winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
                 log.debug("close")
             elif Msg == self.ffic.DN_BTNCLICK:
                 pass
@@ -211,6 +215,7 @@ class Plugin(PluginBase):
             rgb_img_buf = self.ffi.new('unsigned char[]', rgb_img_bytes)
             log.debug("canvas W:%d H:%d nb=%d", canvas_w, canvas_h, len(rgb_img_bytes))
 
+            installed = False
             b = DialogBuilder(
                 self,
                 _DialogProc,
@@ -228,7 +233,13 @@ class Plugin(PluginBase):
             )
             dlg = b.build_nobox(0, 0, area.Right+1, area.Bottom)
 
-            res = self.info.DialogRun(dlg.hDlg)
-            self.info.DialogFree(dlg.hDlg)
+            try:
+                res = self.info.DialogRun(dlg.hDlg)
+            finally:
+                try:
+                    if installed:
+                        winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
+                finally:
+                    self.info.DialogFree(dlg.hDlg)
             if res != 999:
-                break
+                return displayed

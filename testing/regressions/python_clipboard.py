@@ -1,5 +1,4 @@
 """Run Python Clip SET/GET on disposable panels without loading far2lc or a desktop clipboard."""
-import errno
 import logging
 import os
 from pathlib import Path
@@ -143,6 +142,13 @@ class PythonClipboard(unittest.TestCase):
         self.source.unlink()
         self.get.OpenPlugin(0, 0)
         self.assertEqual(self.target.read_bytes(), b'prior')
+
+    def test_gnome_same_panel(self):
+        del self.clip.payload[URI]
+        self.get.panel.GetPanelDir = self.put.panel.GetPanelDir
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.source.read_bytes(), self.content)
+        self.assertFalse(self.clip.open)
 
     def test_register_in_session(self):
         self.clip.payload.clear()

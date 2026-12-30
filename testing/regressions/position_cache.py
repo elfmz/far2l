@@ -57,11 +57,17 @@ void checkPositions(FilePositionCacheKind kind){
         a.ResetPosition(L"old");
         PosCache p{};
         assert(!a.GetPosition(L"old",p));
+        p.Param[0] = 123;
+        a.AddPosition(L"session", p);
+        PosCache restored{};
+        assert(a.GetPosition(L"session", restored) && restored.Param[0] == 123);
+        assert(!KeyFileReadHelper("pos.ini").HasSection("session"));
         KeyFileHelper b("pos.ini");
         b.SetString("other","Par","ABCDEF");assert(b.Save());
         assert(KeyFileReadHelper("pos.ini").GetString("other","Par")=="ABCDEF");
     }
     expect(KeyFileReadHelper("pos.ini").GetString("other","Par")=="ABCDEF","disabled cache must not overwrite newer file on exit");
+    assert(!KeyFileReadHelper("pos.ini").HasSection("session"));
     enabled=true;
     {
         FilePositionCache retry(kind);

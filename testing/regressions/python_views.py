@@ -163,8 +163,9 @@ def verify(home):
     img.Plugin.GetFarRect = pdf.Plugin.GetFarRect
     opened.resize.return_value.convert.return_value.tobytes.return_value = b'rgb'
     for mod in (img, pdf):
-        for close in (True, False):
+        for close, accepted in ((True, True), (False, True), (True, False), (False, False)):
             callbacks.clear()
+            port.SetConsoleImage.return_value = accepted
             manager.info.DialogFree.reset_mock()
             port.SetConsoleImage.reset_mock()
             port.DeleteConsoleImage.reset_mock()
@@ -181,7 +182,10 @@ def verify(home):
             manager.plugins = [mod]
             manager.OpenPlugin(1, 0)
             port.SetConsoleImage.assert_called_once()
-            port.DeleteConsoleImage.assert_called_once_with(ffi.NULL, port.SetConsoleImage.call_args.args[1])
+            if accepted:
+                port.DeleteConsoleImage.assert_called_once_with(ffi.NULL, port.SetConsoleImage.call_args.args[1])
+            else:
+                port.DeleteConsoleImage.assert_not_called()
             manager.info.DialogFree.assert_called_once()
     config = configparser.ConfigParser()
     config.read(plugins / 'plugins.ini')

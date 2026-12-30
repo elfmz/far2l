@@ -131,8 +131,11 @@ VOID ToolExec::sCallback(VOID *Context)
 
 ImageOpResult FN_PRINTF_ARGS(5) ToolExec::Run(const std::string &file, const std::string &size_str, const char *pkg, const char *info_fmt, ...)
 {
-	if (!Start())
+	if (!Start()) {
+		if (!_cancel)
+			ShowError({g_settings.Msg(M_CMD_FAILED)});
 		return ImageOpResult::FAILED;
+	}
 	if (_cancel) {
 		// Quick View runs on the background worker and must not open dialogs.
 		while (!Wait(COMMAND_TIMEOUT_CHECK_CANCEL)) {

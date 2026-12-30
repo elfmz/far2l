@@ -72,6 +72,11 @@ check('ImageViewer isolates quick-view errors and never polls an unstarted proce
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <vector>
+enum { M_CMD_FAILED };
+static int startupErrors;
+struct { const wchar_t *Msg(int msg) {assert(msg==M_CMD_FAILED);return L"failed";} } g_settings;
+void ShowError(const std::vector<std::wstring> &lines) {assert(lines.size()==1); ++startupErrors;}
 #define FN_PRINTF_ARGS(n)
 enum {COMMAND_TIMEOUT_BEFORE_MESSAGE=300, COMMAND_TIMEOUT_CHECK_CANCEL=100};
 std::string StrPrintfV(const char*,va_list){return {};}
@@ -97,6 +102,10 @@ int main(){
     assert(missing.run() == ImageOpResult::FAILED && !missing.dialogs);
     ToolExec rejected; rejected.start=false;
     assert(rejected.run() == ImageOpResult::FAILED && !rejected.dialogs && !rejected.polls);
+    assert(!startupErrors);
+    ToolExec foreground; foreground.start=false; foreground._cancel=nullptr;
+    assert(foreground.run()==ImageOpResult::FAILED && !foreground.polls);
+    assert(!foreground.dialogs && startupErrors==1);
     ToolExec delayed; delayed.delay=1; delayed.error=ENOENT;
     assert(delayed.run() == ImageOpResult::FAILED && delayed.dialogs==0);
     ToolExec cancelled; cancelled.delay=1; cancelled.changed=true;

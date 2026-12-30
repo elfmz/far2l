@@ -30,9 +30,13 @@ struct Threaded {
 enum class ImageOpResult{OK};
 std::atomic<int> calls{0}, cancelled{0};
 struct ImageView {
-    template<class Files> ImageView(int,Files&){}
-    template<class Flag> ImageOpResult Setup(SMALL_RECT&,Flag* flag) {
+    std::string name;
+    template<class Files> ImageView(int, Files &files) : name(files.front().first) {}
+    template<class Flag> ImageOpResult Setup(SMALL_RECT& area,Flag* flag) {
         static_assert(std::is_same_v<std::remove_const_t<Flag>, std::atomic<bool>>);
+        const int index = calls.load();
+        assert(name == (index == 1 ? "b" : "a"));
+        assert(area.Right == (index == 3 ? 2 : 1));
         ++calls;
         while (!flag->load()) std::this_thread::yield();
         ++cancelled;
@@ -48,8 +52,16 @@ int main(){
         qv.Update("b",rc);
         while (calls.load()<2) std::this_thread::yield();
         assert(cancelled==1);
+        // Reverse navigation while decoding, then resize the same file.
+        qv.Update("a",rc);
+        while (calls.load()<3) std::this_thread::yield();
+        assert(cancelled==2);
+        rc.Right=2;
+        qv.Update("a",rc);
+        while (calls.load()<4) std::this_thread::yield();
+        assert(cancelled==3);
     }
-    assert(calls==2 && cancelled==2);
+    assert(calls==4 && cancelled==4);
 }
 ''')
 

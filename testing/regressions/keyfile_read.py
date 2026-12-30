@@ -88,9 +88,21 @@ int main(int argc, char **argv){
     {
         KeyFileHelper failed("settings.ini");
         assert(!failed.IsLoaded());
-        failRead=false;
         failed.SetString("Other","New","value");
-        expect(!failed.Save(),"save refused after a failed load");
+        expect(!failed.Save(),"save refused while read error persists");
+        failRead=false;
+        std::ofstream("settings.ini") << "[Display]\nTitle=value\nConcurrent=yes\n";
+        expect(failed.Save() && failed.IsLoaded(),"explicit save reloads after recovery");
+        KeyFileReadHelper recovered("settings.ini");
+        expect(recovered.GetString("Display","Concurrent")=="yes","retain settings from another writer");
+        expect(recovered.GetString("Other","New")=="value","apply pending key after reload");
+    }
+    {
+        failRead=true;
+        KeyFileHelper failed("settings.ini");
+        failed.SetString("Display","Title","lost");
+        failRead=false;
+        // A destructor cannot report or confirm recovery. Leave the file alone.
     }
     expect(KeyFileReadHelper("settings.ini").GetString("Display","Title")=="value",
            "failed load left existing settings intact");

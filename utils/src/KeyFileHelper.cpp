@@ -749,7 +749,7 @@ KeyFileHelper::KeyFileHelper(const std::string &filename, bool load, bool case_i
 
 KeyFileHelper::~KeyFileHelper()
 {
-	if (_auto_save) {
+	if (_auto_save && !_load_failed) {
 		Save(true);
 	}
 }
@@ -757,10 +757,25 @@ KeyFileHelper::~KeyFileHelper()
 static std::atomic<unsigned int> s_tmp_uniq{0};
 bool KeyFileHelper::Save(bool only_if_dirty)
 {
-	// Do not save an empty snapshot over settings we could not read.
-	// An absent file and an explicit load=false both allow creation.
-	if (_load_failed)
-		return false;
+	// A long-lived writer may outlast a transient read error. An explicit
+	// save can recover by loading a full snapshot before applying pending keys.
+	if (_load_failed) {
+		Sections current(_case_insensitive);
+		struct stat snapshot{};
+		if (!LoadKeyFile(_filename, snapshot, [&](const std::string &name) {
+				return current.Ensure(name);
+			}))
+			return false;
+		for (const auto &section : _kf.Enumeration()) {
+			auto *values = current.Ensure(section->first);
+			for (const auto &entry : section->second)
+				(*values)[entry.first] = entry.second;
+		}
+		_kf = std::move(current);
+		_filestat = snapshot;
+		_loaded = true;
+		_load_failed = false;
+	}
 	if (only_if_dirty && !_dirty)
 		return true;
 

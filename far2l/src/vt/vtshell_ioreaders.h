@@ -27,7 +27,7 @@ public:
 	virtual ~WithThread();
 
 protected:
-	volatile bool  _started;
+	std::atomic<bool> _started;
 
 	bool Start();
 	void Join();
@@ -52,6 +52,8 @@ public:
 	virtual ~VTOutputReader();
 	void Start(int fd_out = -1);
 	void Stop();
+	void Deactivate(bool start_failed = false);
+	bool StartFailed() const { return _start_failed; }
 	inline bool IsDeactivated() const { return _deactivated; }
 	void KickAss();
 
@@ -64,6 +66,7 @@ private:
 	int _fd_out, _pipe[2];
 	std::mutex _mutex;
 	bool _deactivated;
+	std::atomic<bool> _start_failed{false};
 
 	virtual void *ThreadProc();
 };
@@ -83,7 +86,7 @@ public:
 	};
 
 	VTInputReader(IProcessor *processor);
-	void Start(HANDLE con_hnd);
+	bool Start(HANDLE con_hnd);
 	void Stop();
 	void InjectInput(const char *str, size_t len);
 

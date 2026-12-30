@@ -15,7 +15,11 @@ check('Key file temporary name collisions and close failures', r'''
 #include "os_call.hpp"
 
 static int errors, closeFailures;
-static bool failClose, failPublish;
+static bool failClose, failPublish, failSync;
+int test_sync(int fd) {
+    if (failSync) { errno = ENOSPC; return -1; }
+    return ::fsync(fd);
+}
 int test_rename(const char *from, const char *to) {
     if (failPublish) {
         errno = EACCES;
@@ -30,6 +34,7 @@ int test_close(int fd){
 }
 #define rename test_rename
 #define close test_close
+#define fsync test_sync
 #include "utils/src/KeyFileHelper.cpp"
 #include "utils/src/ScopeHelpers.cpp"
 #include "utils/src/StrPrintf.cpp"
@@ -38,6 +43,7 @@ int test_close(int fd){
 #include "utils/src/FcntlHelpers.cpp"
 #include "utils/src/utils.cpp"
 void Panic(const char*, ...) noexcept {std::abort();}
+#undef fsync
 #undef close
 #undef rename
 static void expect(bool ok,const char* condition) {
@@ -62,6 +68,10 @@ int main(int argc, char **argv){
     assert(w.Save());
     w.SetString("Display","Title","final");
     const auto previous=contents("settings.ini");
+    failSync=true;
+    const bool synced=w.Save();
+    failSync=false;
+    expect(!synced && contents("settings.ini")==previous, "retain previous settings after sync failure");
     failPublish=true;
     const bool renamed=w.Save();
     failPublish=false;

@@ -69,7 +69,7 @@ class Clipboard:
         self.releases += 1
 
     def SetClipboardData(self, fmt, data):
-        if self.fail == 'set':
+        if self.fail == 'set' or self.fail == fmt:
             return self.NULL
         self.payload[fmt] = data
         return data
@@ -151,6 +151,26 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(set(self.clip.payload), {URI, GNOME})
         self.get.OpenPlugin(0, 0)
         self.assertEqual(self.target.read_bytes(), self.content)
+
+    def test_refuse_one_format(self):
+        for fmt, accepted in ((URI, GNOME), (GNOME, URI)):
+            with self.subTest(format=fmt):
+                self.clip.payload.clear()
+                self.clip.releases = 0
+                self.clip.fail = fmt
+                self.put.OpenPlugin(0, 0)
+                self.assertEqual(self.clip.releases, 1)
+                self.assertEqual(set(self.clip.payload), {accepted})
+                self.get.OpenPlugin(0, 0)
+                self.assertEqual(self.target.read_bytes(), self.content)
+                self.assertFalse(self.clip.open)
+                self.target.unlink()
+
+    def test_empty_selection_keeps_clipboard(self):
+        old = dict(self.clip.payload)
+        self.put.panel.GetPanelInfo = lambda: SimpleNamespace(SelectedItemsNumber=0)
+        self.put.OpenPlugin(0, 0)
+        self.assertEqual(self.clip.payload, old)
 
     def test_refused(self):
         for fault in ('open', 'allocate', 'set'):

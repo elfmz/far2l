@@ -29,6 +29,8 @@
 # include <linux/fs.h>
 #endif
 
+#include "PublishList.h"
+
 namespace Sudo {
 
 template <class LOCAL, class REMOTE> class Client2Server
@@ -224,6 +226,31 @@ extern "C" __attribute__ ((visibility("default"))) int sdc_open(const char* path
 		fprintf(stderr, "sudo_client: open(%s, 0x%x, 0x%x) - error %s\n", pathname, flags, mode, e.what());
 	}
 	return r;
+}
+
+extern "C" __attribute__ ((visibility("default"))) int sdc_publish_list(int parent,
+		const char *name, int source, const struct stat *previous)
+{
+	if (ListSave::Stage(parent).Write(source, name, previous))
+		return 0;
+	if (!IsAccessDeniedErrno() || !TouchClientConnection(true))
+		return -1;
+	try {
+		ClientTransaction ct(SUDO_CMD_PUBLISH_LIST);
+		ct.SendFD(parent);
+		ct.SendFD(source);
+		ct.SendStr(name);
+		ct.SendInt(previous != nullptr);
+		if (previous)
+			ct.SendPOD(*previous);
+		const int error = ct.RecvInt();
+		if (!error)
+			return 0;
+		errno = error;
+	} catch (const std::exception &) {
+		errno = EIO;
+	}
+	return -1;
 }
 
 extern "C" __attribute__ ((visibility("default"))) int sdc_close(int fd)

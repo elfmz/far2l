@@ -428,9 +428,11 @@ namespace Sudo
 	ClientTransaction::~ClientTransaction()
 	{
 		try {//should catch all cuz in d-tor
-			Finalize();
+			// A partial request cannot produce a reply.
 			if (IsFailed())
 				CloseClientConnection();
+			else
+				Finalize();
 
 		} catch (...) {
 			fprintf(stderr, "ClientTransaction(%u)::Finalize - exception\n", _cmd);

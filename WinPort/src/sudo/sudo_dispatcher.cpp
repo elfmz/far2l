@@ -27,6 +27,7 @@
 #include <mutex>
 #include <locale.h>
 #include <LocalSocket.h>
+#include "PublishList.h"
 #include <utimens_compat.h>
 #include "sudo_private.h"
 
@@ -507,6 +508,20 @@ namespace Sudo
 			case SUDO_CMD_READLINK:
 				OnSudoDispatch_ReadLink(bt);
 				break;
+
+			case SUDO_CMD_PUBLISH_LIST: {
+				FDScope parent(bt.RecvFD());
+				FDScope source(bt.RecvFD());
+				std::string name;
+				bt.RecvStr(name);
+				struct stat previous{};
+				const bool exists = bt.RecvInt() != 0;
+				if (exists)
+					bt.RecvPOD(previous);
+				const bool ok = ListSave::Stage(parent).Write(source, name.c_str(), exists ? &previous : nullptr);
+				bt.SendInt(ok ? 0 : (errno ? errno : EIO));
+				break;
+			}
 
 			case SUDO_CMD_FSFLAGSGET:
 				OnSudoDispatch_FSFlagsGet(bt);

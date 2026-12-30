@@ -7,8 +7,14 @@ Temporary panel main plugin code
 
 #include "TmpPanel.hpp"
 #include <string>
+#include <FileVersion.h>
+#include <WideMB.h>
+#include <algorithm>
+#include <memory>
 #include <sys/stat.h>
-#include <sys/mman.h>
+#include <cerrno>
+#include <unistd.h>
+#include <vector>
 #include "utils.h"
 
 wchar_t *PluginRootKey;
@@ -177,91 +183,80 @@ static HANDLE OpenPanelFromOutput(wchar_t *argv)
 	return hPlugin;
 }
 
-void ReadFileLines(int fd, DWORD FileSizeLow, wchar_t **argv, wchar_t *args, UINT *numargs,
-		UINT *numchars)
+static bool ReadFileLines(int fd, std::vector<std::wstring> &lines)
 {
-	*numchars = 0;
-	*numargs = 0;
+	// A list may change on disk. Convert each complete record once, without
+	// sizing a second read from an earlier version of the file.
+	struct stat before{};
+	if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0)
+		return false;
+	StrBuf text(NT_MAX_PATH);
+	std::string line;
+	bool first = true, oversized = false;
+	auto finish = [&] {
+		const size_t skip = first && line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+		first = false;
+		if (!oversized && line.size() > skip) {
+			const int len = MultiByteToWideChar(CP_UTF8, MB_PRECOMPOSED | MB_ERR_INVALID_CHARS,
+					line.data() + skip, static_cast<int>(line.size() - skip), text, text.Size() - 1);
+			if (len > 0) {
+				text.Ptr()[len] = 0;
+				FSF.Trim(text);
+				FSF.Unquote(text);
+				if (*text.Ptr())
+					lines.emplace_back(text.Ptr());
+			}
+		}
+		line.clear();
+		oversized = false;
+	};
 
-	char *FileData = (char *)mmap(NULL, FileSizeLow, PROT_READ, MAP_PRIVATE, fd, 0);
-
-	if (FileData == (char *)MAP_FAILED)
-		return;
-
-	StrBuf TMP(NT_MAX_PATH);	// BUGBUG
-	DWORD Len, Pos = 0, Size = FileSizeLow;
-
-	if (Size >= 3) {
-		if (((LPBYTE)FileData)[0] == 0xEF && ((LPBYTE)FileData)[1] == 0xBB && ((LPBYTE)FileData)[2] == 0xBF) {
-			Pos+= 3;
+	char buffer[16384];
+	off_t remaining = before.st_size;
+	while (remaining > 0) {
+		const ssize_t count = read(fd, buffer, std::min<off_t>(remaining, sizeof(buffer)));
+		if (count < 0 && errno == EINTR)
+			continue;
+		if (count <= 0)
+			return false;
+		remaining-= count;
+		for (ssize_t i = 0; i < count; ++i) {
+			if (buffer[i] == '\r' || buffer[i] == '\n')
+				finish();
+			else if (line.size() < 4 * NT_MAX_PATH)
+				line+= buffer[i];
+			else
+				oversized = true;
 		}
 	}
-
-	while (Pos < Size) {
-
-		char c;
-		while (Pos < Size && ((c = FileData[Pos]) == '\r' || c == '\n'))
-			Pos++;
-		DWORD Off = Pos;
-		while (Pos < Size && (c = FileData[Pos]) != '\r' && c != '\n')
-			Pos++;
-		Len = Pos - Off;
-
-	    Len = MultiByteToWideChar(CP_UTF8, MB_PRECOMPOSED | MB_ERR_INVALID_CHARS, &FileData[Off], Len, TMP,
-			TMP.Size() - 1);
-
-		if (!Len)
-			continue;
-
-		TMP.Ptr()[Len] = 0;
-
-		FSF.Trim(TMP);
-		FSF.Unquote(TMP);
-
-		Len = wcslen(TMP);
-		if (!Len)
-			continue;
-
-		if (argv)
-			*argv++ = args;
-
-		if (args) {
-			wcscpy(args, TMP);
-			args+= Len + 1;
-		}
-
-		(*numchars)+= Len + 1;
-		++*numargs;
-	}
-
+	finish();
+	struct stat after{};
+	return fstat(fd, &after) == 0 && SameFileVersion(before, after);
 }
 
-	static void ReadFileList(wchar_t * filename, int *argc, wchar_t ***argv)
-	{
-		*argc = 0;
-		*argv = NULL;
+static bool ReadFileList(const wchar_t *filename, std::vector<std::wstring> &lines)
+{
+	StrBuf full_path;
+	GetFullPath(filename, full_path);
+	// Opening a named pipe for reading could block before the descriptor check.
+	struct stat target{};
+	if (stat(Wide2MB(full_path.Ptr()).c_str(), &target) == 0 && !S_ISREG(target.st_mode))
+		return false;
+	HANDLE file = CreateFile(full_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return false;
 
-		StrBuf FullPath;
-		GetFullPath(filename, FullPath);
-
-		HANDLE hFile = CreateFile(FullPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-
-		if (hFile != INVALID_HANDLE_VALUE) {
-			DWORD FileSizeLow = GetFileSize(hFile, NULL);
-			int fd = GetFileDescriptor(hFile);
-			if (fd != -1 && FileSizeLow != INVALID_FILE_SIZE) {
-				UINT i;
-				ReadFileLines(fd, FileSizeLow, NULL, NULL, (UINT *)argc, &i);
-				*argv = (wchar_t **)malloc(*argc * sizeof(wchar_t *) + i * sizeof(wchar_t));
-				ReadFileLines(fd, FileSizeLow, *argv, (wchar_t *)&(*argv)[*argc], (UINT *)argc,
-						&i);
-			}
-			CloseHandle(hFile);
-		}
-	}
+	auto close_file = [](HANDLE handle) { CloseHandle(handle); };
+	std::unique_ptr<void, decltype(close_file)> handle(file, close_file);
+	const int fd = GetFileDescriptor(file);
+	return fd != -1 && ReadFileLines(fd, lines);
+}
 
 	static void ProcessList(HANDLE hPlugin, wchar_t * Name, int Mode)
 	{
+		std::vector<std::wstring> lines;
+		if (!ReadFileList(Name, lines))
+			return;
 		if (Mode) {
 			FreePanelItems(CommonPanels[CurrentCommonPanel].Items,
 					CommonPanels[CurrentCommonPanel].ItemsNumber);
@@ -270,33 +265,29 @@ void ReadFileLines(int fd, DWORD FileSizeLow, wchar_t **argv, wchar_t *args, UIN
 		}
 		TmpPanel *Panel = (TmpPanel *)hPlugin;
 
-		int argc;
-		wchar_t **argv;
-		ReadFileList(Name, &argc, &argv);
-
 		HANDLE hScreen = Panel->BeginPutFiles();
-
-		for (UINT i = 0; (int)i < argc; i++)
-			Panel->PutOneFile(argv[i]);
-
+		for (const auto &line : lines) {
+			if (!Panel->PutOneFile(line.c_str())) {
+				Panel->CommitPutFiles(hScreen, FALSE);
+				return;
+			}
+		}
 		Panel->CommitPutFiles(hScreen, TRUE);
-		if (argv)
-			free(argv);
 	}
 
-	void ShowMenuFromList(wchar_t * Name)
+	void ShowMenuFromList(wchar_t *Name)
 	{
-		int argc;
-		wchar_t **argv = 0;
-
-		ReadFileList(Name, &argc, &argv);
+		std::vector<std::wstring> lines;
+		if (!ReadFileList(Name, lines) || lines.empty())
+			return;
+		const int argc = static_cast<int>(lines.size());
 
 		FarMenuItem *fmi = (FarMenuItem *)malloc(argc * sizeof(FarMenuItem));
 		if (fmi) {
 			StrBuf TMP(NT_MAX_PATH);	// BUGBUG
 			for (int i = 0; i < argc; ++i) {
 				wchar_t *param, *p = TMP;
-				ExpandEnvStrs(argv[i], TMP);
+				ExpandEnvStrs(lines[i].data(), TMP);
 				param =  ParseParam(p);
 				if (!param) {
 					param = p;
@@ -329,7 +320,7 @@ void ReadFileLines(int fd, DWORD FileSizeLow, wchar_t **argv, wchar_t *args, UIN
 			free(fmi);
 
 			if ((unsigned)ExitCode < (unsigned)argc) {
-				wchar_t *p = argv[ExitCode];
+				wchar_t *p = lines[ExitCode].data();
 				ParseParam(p);
 				ExpandEnvStrs(p, TMP);
 				p = TMP;
@@ -388,8 +379,6 @@ void ReadFileLines(int fd, DWORD FileSizeLow, wchar_t **argv, wchar_t *args, UIN
 			}
 		}
 
-		if (argv)
-			free(argv);
 	}
 
 	SHAREDSYMBOL HANDLE WINAPI

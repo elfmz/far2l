@@ -11,11 +11,11 @@ struct Mountpoint
 	bool multi_thread_friendly;
 
 	// following fields valid only if for_location_menu set to true
-	volatile bool bad;
-	volatile bool read_only;
-	volatile unsigned long long total;
-	volatile unsigned long long avail;
-	volatile unsigned long long free_;
+	bool bad;
+	bool read_only;
+	unsigned long long total;
+	unsigned long long avail;
+	unsigned long long free_;
 };
 
 struct Mountpoints;

@@ -328,13 +328,33 @@ static bool InstallExclusive(const std::string &from, const std::string &to, con
 
 // A rename itself may change ctime. Check the actual displaced file against
 // the approved inode and the version fields that survive a rename.
+static bool SameMovedVersion(struct stat after, const struct stat &before)
+{
+	after.st_ctim = before.st_ctim;
+	return SameFileVersion(before, after);
+}
+
 static bool MatchesMoved(const std::string &path, const struct stat &before, const StageIO &io)
 {
 	struct stat after{};
-	if (io.stat_entry(path.c_str(), &after) != 0)
+	return io.stat_entry(path.c_str(), &after) == 0 && SameMovedVersion(after, before);
+}
+
+static bool MatchesMovedAt(int dir, const char *name, const struct stat &before)
+{
+	struct stat after{};
+	return fstatat(dir, name, &after, AT_SYMLINK_NOFOLLOW) == 0 && SameMovedVersion(after, before);
+}
+
+// After exchange, the displaced file belongs to the open directory. Its
+// previous pathname can no longer identify either the directory or the file.
+static bool RestoreAt(int dir, const char *name, const char *destination, const StageIO &io)
+{
+	if (io.rename_with_flags(dir, name, destination, false) == 0)
+		return true;
+	if (!Unsupported(io) || linkat(dir, name, AT_FDCWD, destination, 0) != 0)
 		return false;
-	after.st_ctim = before.st_ctim;
-	return SameFileVersion(before, after);
+	return unlinkat(dir, name, 0) == 0;
 }
 
 // Move a failed copy into the private directory before removing anything.
@@ -380,14 +400,30 @@ bool StagedFile::Publish(bool inherit_parent)
 	if (_io.stat_entry(_path.c_str(), &staged) != 0 || !_approved.Matches(_destination, _io))
 		return false;
 
-	const std::string backup = _directory + "/previous";
-	const std::string candidate = _directory + "/candidate";
-	const bool swapped = _io.rename_with_flags(_stage_fd, "item", _destination.c_str(), true) == 0;
-	if (!swapped) {
+	int error = ESTALE;
+	if (_io.rename_with_flags(_stage_fd, "item", _destination.c_str(), true) == 0) {
+		if (MatchesMovedAt(_stage_fd, "item", original))
+			return true;
+		// Never let cleanup unlink the displaced file if rollback fails.
+		_keep = true;
+		if (renameat(AT_FDCWD, _destination.c_str(), _stage_fd, "candidate") == 0) {
+			if (MatchesMovedAt(_stage_fd, "candidate", staged)) {
+				if (RestoreAt(_stage_fd, "item", _destination.c_str(), _io))
+					_keep = unlinkat(_stage_fd, "candidate", 0) != 0;
+			} else {
+				// A later writer owns the destination. Retain the displaced file.
+				RestoreAt(_stage_fd, "candidate", _destination.c_str(), _io);
+			}
+		} else if (errno == ENOENT) {
+			_keep = !RestoreAt(_stage_fd, "item", _destination.c_str(), _io);
+		}
+	} else {
 		// Both installation and rollback need a non-overwriting operation.
 		// Check capability inside the stage while the approved file is still in place.
 		if (!Unsupported(_io))
 			return false;
+		const std::string backup = _directory + "/previous";
+		const std::string candidate = _directory + "/candidate";
 		if (_io.rename_with_flags(_stage_fd, "item", candidate.c_str(), false) == 0) {
 			if (_io.rename_entry(candidate.c_str(), _path.c_str()) != 0)
 				return false;
@@ -397,30 +433,15 @@ bool StagedFile::Publish(bool inherit_parent)
 		if (!_approved.Matches(_destination, _io)
 				|| _io.rename_entry(_destination.c_str(), backup.c_str()) != 0)
 			return false;
-	}
-	const auto &previous = swapped ? _path : backup;
-	int error = ESTALE;
-	if (MatchesMoved(previous, original, _io)) {
-		if (swapped)
-			return true;
-		if (InstallExclusive(_path, _destination, _io, nullptr, _stage_fd)) {
-			_io.unlink_entry(previous.c_str());
-			return true;
-		}
-		error = errno;
-	} else if (swapped) {
-		// Only discard our own output. Preserve a competing writer on rollback.
-		if (_io.rename_entry(_destination.c_str(), candidate.c_str()) == 0) {
-			if (MatchesMoved(candidate, staged, _io))
-				_io.unlink_entry(candidate.c_str());
-			else {
-				InstallExclusive(candidate, _destination, _io);
-				_keep = true;
+		if (MatchesMoved(backup, original, _io)) {
+			if (InstallExclusive(_path, _destination, _io, nullptr, _stage_fd)) {
+				_io.unlink_entry(backup.c_str());
+				return true;
 			}
+			error = errno;
 		}
+		_keep = !InstallExclusive(backup, _destination, _io);
 	}
-	if (!InstallExclusive(previous, _destination, _io))
-		_keep = true;
 	if (_keep)
 		fprintf(stderr, "far2l: concurrent replacement, recovery files in '%s'\n", _directory.c_str());
 	errno = error;

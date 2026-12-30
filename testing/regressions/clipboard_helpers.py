@@ -123,6 +123,19 @@ int main(){
         assert(fmt==CF_TEXT ? !*static_cast<char *>(blank) : !*static_cast<wchar_t *>(blank));
         WINPORT(ClipboardFree)(blank);
     }
+    // Exactly one full read buffer is not proof of success. Wait for EOF and exit status.
+    for(int status:{0,1}) {
+        std::string cmd="sh -c 'printf %02048d 0; exit "+std::to_string(status)+"' fixture";
+        ExtClipboardBackend boundary(cmd.c_str());
+        auto got=boundary.OnClipboardGetData(CF_UNICODETEXT);
+        if(status==0) {
+            assert(got && WINPORT(ClipboardSize)(got)==2049*sizeof(wchar_t));
+            assert(std::wstring(static_cast<wchar_t *>(got))==std::wstring(2048,L'0'));
+            WINPORT(ClipboardFree)(got);
+        } else {
+            assert(!got);
+        }
+    }
     // CopyWithHtml offers HTML before text. Ignore this optional format, then accept the text.
     assert(empty.OnClipboardSetData(CF_HTML,text)==text && !empty.OnClipboardGetData(CF_HTML));
     WINPORT(ClipboardFree)(wide);

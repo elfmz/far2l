@@ -762,14 +762,15 @@ bool KeyFileHelper::Save(bool only_if_dirty)
 	if (_load_failed) {
 		KeyFileHelper current(_filename, true, _case_insensitive);
 		current.DisableAutoSave();
-		if (!current.IsLoaded())
+		// Confirmed absence permits creation. An unreadable entry does not.
+		if (current._load_failed)
 			return false;
 		for (const auto &apply : _pending)
 			apply(current);
 		_kf = std::move(current._kf);
 		_filestat = current._filestat;
 		_dirty = current._dirty;
-		_loaded = true;
+		_loaded = current.IsLoaded();
 		_load_failed = false;
 		_pending.clear();
 	}

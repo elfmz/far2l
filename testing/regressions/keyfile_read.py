@@ -143,6 +143,18 @@ int main(int argc, char **argv){
     assert(saved.GetString("Dest","Keep")=="yes" && saved.GetString("Dest/sub","Child")=="1");
     assert(!saved.HasKey("Dest","Before") && saved.GetString("Source","After")=="value");
 
+    // Distinguish an unreadable link from a confirmed missing file on retry.
+    std::ofstream("retry.ini") << "[Old]\nUnused=old\n";
+    failRead=true;
+    KeyFileHelper removed("retry.ini");
+    assert(!removed.IsLoaded());
+    removed.SetString("New","Pending","yes");
+    failRead=false;
+    assert(unlink("retry.ini")==0 && symlink("absent", "retry.ini")==0);
+    assert(!removed.Save() && std::filesystem::is_symlink("retry.ini"));
+    assert(unlink("retry.ini")==0 && removed.Save());
+    assert(KeyFileReadHelper("retry.ini").GetString("New","Pending")=="yes");
+
     for (auto path: {"missing.ini", "empty.ini"}) {
         if (!strcmp(path,"empty.ini")) std::ofstream(path).close();
         KeyFileHelper writable(path);

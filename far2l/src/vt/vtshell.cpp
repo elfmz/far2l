@@ -1222,6 +1222,8 @@ class VTShell : VTOutputReader::IProcessor, VTInputReader::IProcessor, IVTShell
 		fprintf(stderr, "~VTShell this=%p\n", this);
 		StopIOReaders();
 		Shutdown();
+		CheckedCloseFD(_fd_in);
+		CheckedCloseFD(_fd_out);
 		CheckedCloseFD(_pipes_fallback_in);
 		CheckedCloseFD(_pipes_fallback_out);
 		if (_output_disabled_console_handle) {

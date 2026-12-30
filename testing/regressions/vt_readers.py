@@ -128,3 +128,43 @@ int main(){
     assert(!errors);
 }
 ''')
+
+check('Release terminal descriptors after shell retirement', r'''
+#include <cassert>
+#include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+
+void CheckedCloseFD(int &fd) {
+    if (fd >= 0) {
+        assert(close(fd) == 0);
+        fd = -1;
+    }
+}
+
+struct VTShell {
+    int _fd_in, _fd_out;
+    int _pipes_fallback_in = -1, _pipes_fallback_out = -1;
+    bool stopped = false;
+    VTShell(int in, int out) : _fd_in(in), _fd_out(out) {}
+    void StopIOReaders() { stopped = true; }
+    void Shutdown() {
+        assert(stopped);
+        const int devnull = open("/dev/null", O_RDWR);
+        assert(devnull != -1);
+        assert(dup2(devnull, _fd_in) == _fd_in);
+        assert(dup2(devnull, _fd_out) == _fd_out);
+        close(devnull);
+    }
+''' + section('far2l/src/vt/vtshell.cpp', 'virtual ~VTShell()', 'if (_output_disabled_console_handle)') + r'''
+    }
+};
+int main() {
+    int fds[2];
+    assert(pipe(fds) == 0);
+    { VTShell shell(fds[0], fds[1]); }
+    for (int fd : fds)
+        assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+}
+''')

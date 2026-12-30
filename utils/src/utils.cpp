@@ -40,17 +40,14 @@ void CheckedCloseFDPair(int *fd)
 size_t WriteAll(int fd, const void *data, size_t len, size_t chunk)
 {
 	for (size_t ofs = 0; ofs < len; ) {
-		if (chunk == (size_t)-1 || chunk >= len) {
-			chunk = len;
-		}
-		ssize_t written = write(fd, (const char *)data + ofs, chunk);
+		const ssize_t written = write(fd, (const char *)data + ofs, std::min(chunk, len - ofs));
+		if (written < 0 && (errno == EAGAIN || errno == EINTR))
+			continue;
 		if (written <= 0) {
-			if (errno != EAGAIN && errno != EINTR) {
-				return ofs;
-			}
-		} else {
-			ofs+= std::min((size_t)written, chunk);
+			if (written == 0) errno = EIO;
+			return ofs;
 		}
+		ofs+= static_cast<size_t>(written);
 	}
 	return len;
 }

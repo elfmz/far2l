@@ -143,7 +143,7 @@ class Plugin(PluginBase):
         displayed = False
 
         def ShowImage():
-            nonlocal displayed
+            nonlocal displayed, installed
             rc = winport.SetConsoleImage(
                 self.ffi.NULL,
                 WINPORT_IMAGE_ID,
@@ -153,7 +153,8 @@ class Plugin(PluginBase):
                 canvas_h,
                 rgb_img_buf
             )
-            displayed = displayed or bool(rc)
+            installed = installed or bool(rc)
+            displayed = displayed or installed
 
         def DialogProc(hDlg, Msg, Param1, Param2):
             if Msg == self.ffic.DN_ENTERIDLE:
@@ -161,7 +162,6 @@ class Plugin(PluginBase):
             elif Msg == self.ffic.DN_INITDIALOG:
                 log.debug("initdialog")
             elif Msg == self.ffic.DN_CLOSE:
-                winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
                 log.debug("close")
             elif Msg == self.ffic.DN_BTNCLICK:
                 pass
@@ -215,6 +215,7 @@ class Plugin(PluginBase):
             rgb_img_buf = self.ffi.new('unsigned char[]', rgb_img_bytes)
             log.debug("canvas W:%d H:%d nb=%d", canvas_w, canvas_h, len(rgb_img_bytes))
 
+            installed = False
             b = DialogBuilder(
                 self,
                 _DialogProc,
@@ -235,6 +236,10 @@ class Plugin(PluginBase):
             try:
                 res = self.info.DialogRun(dlg.hDlg)
             finally:
-                self.info.DialogFree(dlg.hDlg)
+                try:
+                    if installed:
+                        winport.DeleteConsoleImage(self.ffi.NULL, WINPORT_IMAGE_ID)
+                finally:
+                    self.info.DialogFree(dlg.hDlg)
             if res != 999:
                 return displayed

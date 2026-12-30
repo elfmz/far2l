@@ -158,6 +158,31 @@ def verify(home):
         manager.OpenPlugin(1, 0)
         pages = [c.args[-1] for c in pdf.Plugin.PageToImage.call_args_list]
         assert pages == [0, expected], pages
+    # DialogFree does not send DN_CLOSE when DialogRun raises after drawing.
+    img.DialogBuilder = prompt
+    img.Plugin.GetFarRect = pdf.Plugin.GetFarRect
+    opened.resize.return_value.convert.return_value.tobytes.return_value = b'rgb'
+    for mod in (img, pdf):
+        for close in (True, False):
+            callbacks.clear()
+            manager.info.DialogFree.reset_mock()
+            port.SetConsoleImage.reset_mock()
+            port.DeleteConsoleImage.reset_mock()
+
+            def run_once(handle):
+                callback = callbacks[-1]
+                callback(handle, ffic.DN_ENTERIDLE, 0, 0)
+                if not close:
+                    raise ValueError('injected after rendering')
+                callback(handle, ffic.DN_CLOSE, 0, 0)
+                return 0
+
+            manager.info.DialogRun = run_once
+            manager.plugins = [mod]
+            manager.OpenPlugin(1, 0)
+            port.SetConsoleImage.assert_called_once()
+            port.DeleteConsoleImage.assert_called_once_with(ffi.NULL, port.SetConsoleImage.call_args.args[1])
+            manager.info.DialogFree.assert_called_once()
     config = configparser.ConfigParser()
     config.read(plugins / 'plugins.ini')
     assert all(name in config['plugins'] for name in ('uimgimage', 'uimgpdf'))

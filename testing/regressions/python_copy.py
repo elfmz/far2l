@@ -325,8 +325,51 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'prior')
         self.assertEqual((self.right / 'later').read_bytes(), b'second')
 
+    def test_save_at_publication(self):
+        # A concurrent editor saves after the last version check.
+        self.target.write_bytes(b'old')
+        other = self.left / 'draft'
+        other.write_bytes(b'concurrent')
+        module = self.get.CopyFiles.__globals__
+        rename = module['_rename_atomic']
+
+        def saving(path, target, exchange):
+            self.assertTrue(exchange)
+            os.replace(other, target)
+            rename(path, target, exchange)
+
+        with patch.dict(module, _rename_atomic=saving):
+            self.get.CopyFiles(self.clip.payload[URI])
+        self.assertEqual(self.source.read_bytes(), self.content)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        copies = list(self.right.glob('.far2l-clip-*/data'))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_bytes(), b'concurrent')
+
+    def test_interruption_after_exchange(self):
+        self.target.write_bytes(b'prior')
+        module = self.get.CopyFiles.__globals__
+        rename = module['_rename_atomic']
+
+        def interrupt(path, target, exchange):
+            rename(path, target, exchange)
+            raise KeyboardInterrupt
+
+        with patch.dict(module, _rename_atomic=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.get.CopyFiles(self.clip.payload[URI])
+        self.assertEqual(self.target.read_bytes(), self.content)
+        self.assertEqual([p.read_bytes() for p in self.right.glob('.far2l-clip-*/data')], [b'prior'])
+
+    def test_exchange_unavailable(self):
+        self.target.write_bytes(b'prior')
+        with patch.object(ctypes, 'CDLL', return_value=object()), patch.object(sys, 'platform', 'other'):
+            self.get.CopyFiles(self.clip.payload[URI])
+        self.assertEqual(self.target.read_bytes(), b'prior')
+        self.assertEqual(list(self.right.iterdir()), [self.target])
+
     def test_commit_failure(self):
-        for fault in ('link', 'replace', 'fsync'):
+        for fault in ('link', 'fsync'):
             with self.subTest(fault=fault):
                 if fault != 'link':
                     self.target.write_bytes(b'prior')

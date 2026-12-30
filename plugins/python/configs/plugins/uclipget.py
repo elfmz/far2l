@@ -27,15 +27,18 @@ def _publish_new(path, target):
             raise
 
     # FAT and exFAT have no hard links. Use a no-replace rename where available.
+    _rename_atomic(path, target, exchange=False)
+
+
+def _rename_atomic(path, target, exchange):
     libc = ctypes.CDLL(None, use_errno=True)
     src, dst = os.fsencode(path), os.fsencode(target)
     if sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
-        rc = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+        rc = libc.renamex_np(src, dst, 2 if exchange else 4)  # RENAME_SWAP / RENAME_EXCL
     elif sys.platform.startswith(('linux', 'freebsd')) and hasattr(libc, 'renameat2'):
-        rc = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+        rc = libc.renameat2(-100, src, -100, dst, 2 if exchange else 1)  # EXCHANGE / NOREPLACE
     else:
-        # Writing the public name with 'xb' exposes partial data on interruption.
-        raise OSError(errno.ENOTSUP, 'No atomic no-replace operation')
+        raise OSError(errno.ENOTSUP, 'Atomic publication unavailable')
     if rc:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code))
@@ -131,10 +134,12 @@ def _copy_file(source, destination):
 
     # Keep partial contents private and on the destination filesystem. A new
     # file gets the same creation mode and umask as an ordinary open(..., 'wb').
-    with tempfile.TemporaryDirectory(dir=os.path.dirname(target), prefix='.far2l-clip-') as staging:
+    staging = tempfile.mkdtemp(dir=os.path.dirname(target), prefix='.far2l-clip-')
+    path = os.path.join(staging, 'data')
+    cleanup = True
+    try:
         # Inherited default ACLs can remove the directory search bit.
         os.chmod(staging, 0o700 | (os.stat(staging).st_mode & stat.S_ISGID))
-        path = os.path.join(staging, 'data')
         with open(source, 'rb') as reader, _open_stage(path, target, prior is None) as writer:
             if _version(os.fstat(reader.fileno())) != _version(original):
                 raise OSError('Source changed before copy')
@@ -159,7 +164,30 @@ def _copy_file(source, destination):
         else:
             if _version(os.lstat(target)) != _version(prior):
                 raise OSError('Destination changed during copy')
-            os.replace(path, target)
+            # After exchange the private name holds the displaced file. Keep it
+            # even on interruption until we have verified what was replaced.
+            cleanup = False
+            try:
+                _rename_atomic(path, target, exchange=True)
+            except OSError:
+                cleanup = os.path.samestat(os.lstat(path), staged)
+                raise
+            displaced = os.lstat(path)
+            # Renaming may update ctime. Check identity, size, mtime and permissions.
+            if (_version(displaced)[:-1] != _version(prior)[:-1]
+                    or (displaced.st_mode, displaced.st_uid, displaced.st_gid)
+                    != (prior.st_mode, prior.st_uid, prior.st_gid)):
+                raise OSError('Destination changed during exchange')
+            cleanup = True
+    finally:
+        if cleanup:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass  # Successful no-replace rename, or the writer never opened.
+            os.rmdir(staging)
+        else:
+            log.error('Clipboard copy conflict. Recovery file retained at %s', path)
 
 
 class Plugin(PluginBase):

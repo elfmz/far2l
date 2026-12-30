@@ -252,6 +252,25 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.content)
         self.assertEqual(self.source.read_bytes(), self.content)
 
+    def test_exclusive_rename_refused(self):
+        # The libc entry point can exist even when a volume rejects the flag.
+        publish = self.get.CopyFiles.__globals__['_publish_new']
+        libc = SimpleNamespace(renameat2=lambda *args: -1)
+        for code in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS, errno.EEXIST):
+            with self.subTest(code=code), patch.object(sys, 'platform', 'linux'), \
+                    patch.object(ctypes, 'CDLL', return_value=libc), patch.object(ctypes, 'get_errno', return_value=code), \
+                    patch('os.link', side_effect=OSError(errno.ENOTSUP, 'links')):
+                if code == errno.EEXIST:
+                    self.target.write_bytes(b'other writer')
+                with self.assertRaises(OSError) as caught:
+                    publish(self.source, self.target)
+                self.assertEqual(caught.exception.errno, code)
+                if code == errno.EEXIST:
+                    self.assertEqual(self.target.read_bytes(), b'other writer')
+                else:
+                    self.assertFalse(self.target.exists())
+                self.assertEqual(self.source.read_bytes(), self.content)
+
     def test_interrupted_staging(self):
         def interrupt(reader, writer):
             writer.write(reader.read(2))

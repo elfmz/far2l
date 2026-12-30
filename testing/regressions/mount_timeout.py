@@ -53,7 +53,8 @@ struct statfs{
     int f_blocks=12,f_bavail=4,f_bfree=7,f_bsize=1024,f_flags=0,f_flag=0,f_type=0;
     const char* f_fstypename="";
 };
-int statfs(const char*,struct statfs*){return 0;}
+static int available=4;
+int statfs(const char*,struct statfs *out){out->f_bavail=available;return 0;}
 int sdc_statfs(const char*,struct statfs*){return -1;}
 struct {int magic;const char* name;} s_fs_magics[]={{0,"unknown"}};
 #define DISK_SPACE_QUERY_TIMEOUT_MSEC 0
@@ -90,6 +91,19 @@ int main(int argc,char** argv){
     for(const auto &mount : slow.Enum()) {
         if(!mount.bad || mount.total || mount.free_ || mount.avail) ++errors;
     }
+    // A dismissed menu must not publish into a later menu or keep its counters busy.
+    {
+        MountInfo dismissed(true);
+        assert(s_mount_info_threads.load()==3);
+    }
+    delayed=false;
+    MountInfo reopened(true);
+    assert(!reopened.Enum()[0].bad && reopened.Enum()[0].avail==4*1024);
+    assert(s_mount_info_threads.load()==3);
+    available=1;
+    Threaded::complete();
+    assert(s_mount_info_threads.load()==0);
+    assert(!reopened.Enum()[0].bad && reopened.Enum()[0].avail==4*1024);
     std::cerr<<"Incorrect mount results: "<<errors<<std::endl;
     assert(!errors);
 }

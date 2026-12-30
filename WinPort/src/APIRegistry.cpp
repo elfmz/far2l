@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
-#include <sstream>
+#include <sys/file.h>
 #include <mutex>
 #include <atomic>
 #include <memory>
@@ -52,6 +52,88 @@ static std::string GetRegistrySubroot(const char *sub)
 	rv+= sub;
 	return rv;
 }
+
+// If every staging root is on another volume, writers share a lock on
+// the key directory. Only an exclusive holder may reclaim interrupted work.
+class RegistryKeyLock
+{
+	int _fd = -1;
+	std::string _work;
+public:
+	RegistryKeyLock() = default;
+	RegistryKeyLock(const RegistryKeyLock &) = delete;
+	~RegistryKeyLock()
+	{
+		if (_fd != -1) {
+			const int error = errno;
+			if (!_work.empty() && flock(_fd, LOCK_EX | LOCK_NB) == 0)
+				unlinkat(_fd, _work.c_str(), AT_REMOVEDIR);
+			close(_fd);
+			errno = error;
+		}
+	}
+
+	bool Acquire(const std::string &path, int mode)
+	{
+		_fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+		return _fd != -1 && flock(_fd, mode | LOCK_NB) == 0;
+	}
+
+	// Only reclaim our reserved namespace. A similarly named directory
+	// belonging to another application in this key must be left alone.
+	bool WorkDirectory(bool create)
+	{
+		std::string name = ".far2l-registry-work-" + std::to_string(geteuid());
+		if (create && mkdirat(_fd, name.c_str(), 0700) && errno != EEXIST)
+			return false;
+		struct stat dir{};
+		if (fstatat(_fd, name.c_str(), &dir, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(dir.st_mode)
+				|| dir.st_uid != geteuid() || (dir.st_mode & 0077))
+			return false;
+		_work = std::move(name);
+		return true;
+	}
+
+	const std::string &WorkName() const { return _work; }
+
+	void RemoveAbandonedWrites()
+	{
+		if (!WorkDirectory(false))
+			return;
+		int scan = openat(_fd, _work.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+		if (scan == -1)
+			return;
+		DIR *listing = fdopendir(scan);
+		if (!listing) {
+			close(scan);
+			return;
+		}
+		while (const auto *entry = readdir(listing)) {
+			const char *name = entry->d_name;
+			constexpr char prefix[] = ".far2l-stage-";
+			if (strncmp(name, prefix, sizeof(prefix)-1) || strlen(name) != sizeof(prefix)-1 + 6)
+				continue;
+			int fd = openat(scan, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+			if (fd == -1)
+				continue;
+			struct stat dir{}, item{}, named{};
+			if (!fstat(fd, &dir) && dir.st_uid == geteuid() && !(dir.st_mode & 0077)
+					&& fstatat(fd, "previous", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
+					&& fstatat(fd, "candidate", &item, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT) {
+				if (!fstatat(fd, "item", &item, AT_SYMLINK_NOFOLLOW) && S_ISREG(item.st_mode)
+						&& item.st_uid == geteuid() && item.st_nlink == 1)
+					unlinkat(fd, "item", 0);
+				if (!fstatat(scan, name, &named, AT_SYMLINK_NOFOLLOW)
+						&& named.st_dev == dir.st_dev && named.st_ino == dir.st_ino)
+					unlinkat(scan, name, AT_REMOVEDIR);
+			}
+			close(fd);
+		}
+		closedir(listing);
+		unlinkat(_fd, _work.c_str(), AT_REMOVEDIR);
+		_work.clear();
+	}
+};
 
 static std::string HKDir(HKEY hKey)
 {
@@ -429,7 +511,7 @@ static LONG RegValueDeserialize(const std::string &tip, const std::string &s, LP
 	return RegValueDeserializeBinary(s.c_str(), lpData, lpcbData);
 }
 
-static void RegValueSerializeBinary(std::ostream &os, const BYTE *lpData, DWORD cbData)
+static void RegValueSerializeBinary(std::ofstream &os, const BYTE *lpData, DWORD cbData)
 {
 	os << std::hex;
 	char tmp[8];
@@ -442,7 +524,7 @@ static void RegValueSerializeBinary(std::ostream &os, const BYTE *lpData, DWORD 
 	}
 }
 
-static void RegValueSerialize(std::ostream &os, DWORD Type, const VOID *lpData, DWORD cbData)
+static void RegValueSerialize(std::ofstream &os, DWORD Type, const VOID *lpData, DWORD cbData)
 {
 	static_assert(sizeof(DWORD) == sizeof(unsigned int ), "bad DWORD size");
 	static_assert(sizeof(DWORD64) == sizeof(unsigned long long), "bad DWORD64 size");
@@ -565,6 +647,12 @@ extern "C" {
 
 		if (lpSubKey)
 			AppendAndRectifyPath(dir, WINPORT_REG_DIV_KEY, lpSubKey);
+
+		RegistryKeyLock lock;
+		if (lock.Acquire(dir, LOCK_EX))
+			lock.RemoveAbandonedWrites();
+		else if (errno == EWOULDBLOCK || errno == EAGAIN)
+			return ERROR_ACCESS_DENIED;
 
 		for (;;)
 		{
@@ -719,64 +807,6 @@ extern "C" {
 			nullptr, nullptr, lpType, lpData, lpcbData);
 	}
 
-	// Only used for a new value when all available staging roots are on
-	// another device. Move a failed output locally before removing anything.
-	static bool CreateRegistryValue(const std::string &path, const std::string &bytes)
-	{
-		const auto folder = path.substr(0, path.rfind('/') + 1);
-		std::string recovery = folder + "v-.failed-";
-		RandomStringAppend(recovery, 16, 16, RNDF_ALNUM);
-		const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0666);
-		if (fd < 0)
-			return false;
-		size_t pos = 0;
-		while (pos < bytes.size()) {
-			const auto n = write(fd, bytes.data() + pos, bytes.size() - pos);
-			if (n < 0 && errno == EINTR)
-				continue;
-			if (n <= 0)
-				break;
-			pos+= n;
-		}
-		const bool complete = pos == bytes.size() && fsync(fd) == 0;
-		struct stat created{};
-		const bool known = fstat(fd, &created) == 0;
-		const bool closed = close(fd) == 0;
-		if (!known || !ApprovedDestination::Version(created).Matches(path))
-			return false;
-		if (complete && closed)
-			return true;
-		std::string quarantine;
-		if (StageRename(AT_FDCWD, path.c_str(), recovery.c_str(), false) != 0) {
-			if (errno != ENOTSUP && errno != ENOSYS && errno != EINVAL)
-				return false;
-			// A private directory is needed only for cleanup on systems
-			// without exclusive rename. It never contains an active write.
-			quarantine = folder + ".failed-XXXXXX";
-			if (!mkdtemp(quarantine.data()))
-				return false;
-			recovery = quarantine + "/item";
-			if (rename(path.c_str(), recovery.c_str()) != 0) {
-				rmdir(quarantine.c_str());
-				return false;
-			}
-		}
-		struct stat moved{};
-		if (lstat(recovery.c_str(), &moved) == 0 && moved.st_dev == created.st_dev
-				&& moved.st_ino == created.st_ino && moved.st_size == created.st_size
-				&& moved.st_mtim.tv_sec == created.st_mtim.tv_sec && moved.st_mtim.tv_nsec == created.st_mtim.tv_nsec) {
-			unlink(recovery.c_str());
-		} else if (StageRename(AT_FDCWD, recovery.c_str(), path.c_str(), false) != 0) {
-			if (link(recovery.c_str(), path.c_str()) == 0)
-				unlink(recovery.c_str());
-			else
-				fprintf(stderr, "Registry value retained at '%s'\n", recovery.c_str());
-		}
-		if (!quarantine.empty())
-			rmdir(quarantine.c_str());
-		return false;
-	}
-
 	LONG WINPORT(RegSetValueEx)(
 			HKEY         hKey,
 			LPCWSTR      lpValueName,
@@ -808,8 +838,8 @@ extern "C" {
 		const std::string physical = std::string(dir.get()) + "/";
 		path = physical + path.substr(slash + 1);
 
-		// RegDeleteKey enumerates only registry entries. Never leave a staging
-		// directory inside a key when a writer exits before publication.
+		// Prefer a separate root. The key itself is the last same-volume option.
+		RegistryKeyLock lock;
 		auto usable = [&](const std::string &candidate) {
 			struct stat st{};
 			return !candidate.empty() && access(candidate.c_str(), W_OK | X_OK) == 0
@@ -822,22 +852,9 @@ extern "C" {
 		if (!usable(parent))
 			parent = InMyTemp();
 		if (!usable(parent)) {
-			std::unique_ptr<char, decltype(&free)> root(realpath(GetRegistrySubroot("").c_str(), nullptr), &free);
-			if (root && physical.find(std::string(root.get()) + "/") != 0 && usable(physical))
-				parent = physical;
-			else if (approved.exists)
+			if (!lock.Acquire(physical, LOCK_SH) || !lock.WorkDirectory(true))
 				return ERROR_ACCESS_DENIED;
-			else {
-				// No same-volume scratch space. Finish serialization before
-				// creating a new value with the key's own ACL and umask.
-				std::ostringstream buffer;
-				buffer << name << '\n';
-				RegValueSerialize(buffer, dwType, lpData, cbData);
-				buffer << '\n';
-				if (!buffer || !CreateRegistryValue(path, buffer.str()))
-					return ERROR_WRITE_FAULT;
-				return ERROR_SUCCESS;
-			}
+			parent = physical + lock.WorkName();
 		}
 
 		// Transfer ownership on the same descriptor that received the ACL.

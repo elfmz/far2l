@@ -1,12 +1,15 @@
 """Failed writes preserve the previous legacy registry value."""
 from native_test import ROOT, section, check
 reg='WinPort/src/APIRegistry.cpp'
-src=section(reg,'void RegEscape(', 'void RegUnescape(') +section(reg,'static void RegValueSerializeBinary(', 'extern "C" {')+section(reg,'static bool CreateRegistryValue(' if 'static bool CreateRegistryValue(' in (ROOT/reg).read_text() else 'LONG WINPORT(RegSetValueEx)(', 'LONG WINPORT(RegQueryInfoKey)(')
+lock = section(reg,'class RegistryKeyLock', 'static std::string HKDir(') if 'class RegistryKeyLock' in (ROOT/reg).read_text() else ''
+src = (section(reg,'void RegEscape(', 'void RegUnescape(')
+       + section(reg,'static void RegValueSerializeBinary(', 'extern "C" {')
+       + section(reg,'LONG WINPORT(RegSetValueEx)(', 'LONG WINPORT(RegQueryInfoKey)('))
 part=r'''
 #include <cassert>
 #include <csignal>
 #include <cstring>
-#include <sstream>
+#include <sys/file.h>
 #include <fstream>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -16,8 +19,6 @@ part=r'''
 #include <dirent.h>
 #include <unistd.h>
 #include "sudo.h"
-#include <RandomString.h>
-void RandomStringAppend(std::string &out,size_t,size_t,unsigned int){out+="fixture";}
 static int ownerCalls, regions;
 static bool foreign, allowOwner, readonlyRoot, stopAfterWrite, externalOnly;
 static bool separateTemp, failData, competing;
@@ -105,7 +106,7 @@ template<class T> struct AutoWinPortHandle {
 std::string Wide2MB(LPCWSTR s){return std::string(s,s+wcslen(s));}
 void Wide2MB(LPCWSTR s, std::string &out, bool){out=Wide2MB(s);}
 void StrWide2MB(const std::wstring &s,std::string& out, bool){out.assign(s.begin(),s.end());}
-'''
+''' + lock
 end=r'''
 int main(int argc,char **argv){
     registry = argv[1];
@@ -162,11 +163,11 @@ check('Interrupted registry write leaves the key removable', part+r'''
 std::string HKDir(HKEY h){return ((WinPortHandleReg*)h)->dir;}
 void AppendAndRectifyPath(std::string &,const char*, LPCWSTR){abort();}
 int RemoveRegistryFile(const char *p){return unlink(p);}
-''' + lookup + delete + src.replace('os.close();', 'os.close(); if(stopAfterWrite) _exit(70);') + r'''
+''' + lookup + delete + src.replace('os.close();', 'os.close(); if(stopAfterWrite) { if(separateTemp) raise(SIGSTOP); _exit(70); }') + r'''
 int main(){
     assert(!mkdir("scratch",0700));
     for(bool restricted:{true,false}){
-        readonlyRoot=restricted;
+        separateTemp=readonlyRoot=restricted;
         registry=restricted ? "readonly" : "normal";
         assert(!mkdir(registry.c_str(),0700));
         WinPortHandleReg key{registry+"/key"};
@@ -179,8 +180,19 @@ int main(){
         assert(child>=0);
         if(!child){stopAfterWrite=true;save(2);_exit(71);}
         int st=0;
+        if(restricted) {
+            assert(waitpid(child,&st,WUNTRACED)==child && WIFSTOPPED(st));
+            const auto result=WINPORT(RegDeleteKey)((HKEY)&key,nullptr);
+            assert(kill(child,SIGCONT)==0);
+            assert(result==ERROR_ACCESS_DENIED);
+            assert(std::filesystem::exists(key.dir+"/v-setting"));
+        }
         assert(waitpid(child,&st,0)==child && WIFEXITED(st) && WEXITSTATUS(st)==70);
-        if(restricted) assert(!chmod(registry.c_str(),0700));
+        if(restricted) {
+            assert(!chmod(registry.c_str(),0700));
+            assert(!LookupIndexedRegItem(key.dir,WINPORT_REG_DIV_VALUE,0).empty());
+            assert(LookupIndexedRegItem(key.dir,WINPORT_REG_DIV_VALUE,1).empty());
+        }
         assert(WINPORT(RegDeleteKey)((HKEY)&key,nullptr)==ERROR_SUCCESS);
     }
 }
@@ -214,7 +226,7 @@ int main(){
     externalOnly=true;
     assert(!rename("REG/key/v-setting","REG/key/internal"));
     assert(!symlink("internal","REG/key/v-setting"));
-    assert(save(4)==ERROR_ACCESS_DENIED && contents()=="setting\nDWORD\n3\n");
+    assert(save(4)==ERROR_SUCCESS && contents()=="setting\nDWORD\n4\n");
     assert(!unlink("REG/key/v-setting"));
     assert(!rename("REG/key/internal","external"));
     assert(!symlink("../../external","REG/key/v-setting"));
@@ -239,6 +251,7 @@ int main(){
     assert(other=="other" && !unlink(path));
     failData=competing=false;
     assert(save(3)==ERROR_SUCCESS);
+    assert(save(6)==ERROR_SUCCESS);
     assert(!rename("REG/key","external") && !symlink("../external","REG/key"));
     assert(save(4)==ERROR_SUCCESS);
     std::ifstream in(path);

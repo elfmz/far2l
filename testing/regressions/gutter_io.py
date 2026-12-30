@@ -20,7 +20,8 @@ static int test_close(FILE *f) {
     int rc = fclose(f);
     return fail==2 ? EOF : rc;
 }
-struct EditorInfo { int TotalLines=2; };
+enum { ECSTATE_MODIFIED=1 };
+struct EditorInfo { int TotalLines=2, CurState=ECSTATE_MODIFIED; };
 struct EditorGetString { int StringNumber=0, StringLength=1; const wchar_t *StringText=L"x", *StringEOL=nullptr; };
 static bool GetEditorInfo(EditorInfo &) { return true; }
 enum { ECTL_GETSTRING };
@@ -32,7 +33,37 @@ void Wide2MB(const wchar_t *,std::string &out,bool) { out+='\n'; }
 #define fwrite test_write
 #define fclose test_close
 ''' + section(path, 'static FILE *MakeTempFile(', 'static bool RunCommand(') +
-    section(path, 'static bool WriteEditorBufferToTemp(', 'static bool WriteBaselineToTemp(') + r'''
+    r'''
+struct EditorState {
+    std::string file="a", repo_root=".", temp_path;
+    std::wstring baseline_label=L"old";
+    std::string marks="edits", hunks="changes";
+    bool dirty=true;
+};
+struct {std::string baseline="custom";} g_settings;
+static int disk, applied, reads;
+static bool missing;
+void QuoteCmdArgIfNeed(std::string &) {}
+bool FileExists(const std::string &) {return true;}
+bool GetRelativePath(const std::string &, const std::string &name, std::string &rel) {rel=name;return true;}
+bool RunCommand(const std::string &cmd, std::string &out) {
+    if(cmd.find(" show ")!=std::string::npos) {
+        ++reads;
+        if(missing) return false;
+        out="base";
+    } else out="diff";
+    return true;
+}
+bool RunDiffCommand(const std::string &,const std::string &,std::string &out,std::string &) {
+    ++disk; out.clear(); return true;
+}
+std::wstring StrMB2Wide(const char *) {return L"custom";}
+void ApplyMarksToEditor(EditorState &st) {++applied;}
+void BuildMarksFromDiff(const std::string &diff, EditorState &st) {st.marks=diff;}
+''' + section(path, 'static bool WriteEditorBufferToTemp(', 'static bool ParseHunkHeader(') +
+    section(path, 'struct FileWithEditorContent', 'static void ApplyMarksToEditor(') + r'''
+void update(EditorState &st, EditorInfo ei) {
+''' + section(path, 'std::string out;\n\tstd::string effective_baseline = g_settings.baseline;', 'static bool GetGutterBackground(') + r'''
 int main(int argc,char **argv) {
     folder=std::string(argv[1]) + "/output";
     assert(std::filesystem::create_directory(folder));
@@ -52,6 +83,28 @@ int main(int argc,char **argv) {
             assert(std::filesystem::is_empty(folder));
         }
     }
+    for(int modified:{0, int(ECSTATE_MODIFIED)}) {
+        EditorInfo info;
+        info.CurState=modified;
+        EditorState st;
+        for(int error:{1,2}) {
+            fail=error;
+            reads=0;
+            update(st,info);
+            assert(st.dirty && st.marks=="edits" && st.hunks=="changes" && st.baseline_label==L"old");
+            assert(!disk && !applied && reads==(modified ? 0 : 1));
+            assert(std::filesystem::is_empty(folder));
+        }
+        fail=0;
+        update(st,info);
+        assert(!st.dirty && st.marks=="diff" && applied==1 && !disk);
+        applied=0;
+        if(!st.temp_path.empty()) assert(unlink(st.temp_path.c_str())==0);
+    }
+    missing=true;
+    EditorState untracked;
+    update(untracked, EditorInfo{});
+    assert(disk==1 && !untracked.dirty && std::filesystem::is_empty(folder));
     fail=0; std::string empty;
     assert(WriteTextToTempFile("",empty) && unlink(empty.c_str())==0);
 }

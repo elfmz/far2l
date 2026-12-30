@@ -739,8 +739,8 @@ static bool WriteEditorBufferToTemp(std::string &path)
 	return FinishTempFile(f, path, true);
 }
 
-static bool WriteBaselineToTemp(const std::string &repo_root, const std::string &rel_path,
-		const std::string &baseline, std::string &path)
+static bool ReadBaseline(const std::string &repo_root, const std::string &rel_path,
+		const std::string &baseline, std::string &text)
 {
 	std::string root_arg = repo_root;
 	QuoteCmdArgIfNeed(root_arg);
@@ -757,11 +757,7 @@ static bool WriteBaselineToTemp(const std::string &repo_root, const std::string 
 	std::string spec_arg = spec;
 	QuoteCmdArgIfNeed(spec_arg);
 	const std::string cmd = "git -C " + root_arg + " show " + spec_arg;
-	std::string out;
-	if (!RunCommand(cmd, out)) {
-		return false;
-	}
-	return WriteTextToTempFile(out, path);
+	return RunCommand(cmd, text);
 }
 
 static bool IsCustomBaseline(const std::string &baseline)
@@ -769,14 +765,14 @@ static bool IsCustomBaseline(const std::string &baseline)
 	return baseline != "head" && baseline != "index" && baseline != "unstaged";
 }
 
-static bool WriteBaselineToTempWithFallback(const std::string &repo_root, const std::string &rel_path,
-		const std::string &baseline, std::string &path, std::string &effective_baseline)
+static bool ReadBaselineWithFallback(const std::string &repo_root, const std::string &rel_path,
+		const std::string &baseline, std::string &text, std::string &effective_baseline)
 {
-	if (WriteBaselineToTemp(repo_root, rel_path, baseline, path)) {
+	if (ReadBaseline(repo_root, rel_path, baseline, text)) {
 		effective_baseline = baseline;
 		return true;
 	}
-	if (IsCustomBaseline(baseline) && WriteBaselineToTemp(repo_root, rel_path, "head", path)) {
+	if (IsCustomBaseline(baseline) && ReadBaseline(repo_root, rel_path, "head", text)) {
 		effective_baseline = "head";
 		return true;
 	}
@@ -1014,7 +1010,7 @@ struct FileWithEditorContent
 	}
 };
 
-static bool TryRunEditorBufferDiff(EditorInfo &ei, EditorState &st, std::string &out, std::string &effective_baseline)
+static bool RunEditorDiff(EditorInfo &ei, EditorState &st, std::string &out, std::string &effective_baseline)
 {
 	FileWithEditorContent content_file(ei, st);
 	if (content_file.path.empty()) {
@@ -1028,15 +1024,17 @@ static bool TryRunEditorBufferDiff(EditorInfo &ei, EditorState &st, std::string 
 			base_path = "/dev/null";
 		}
 	} else {
-		std::string rel_path;
-		if (!GetRelativePath(st.repo_root, st.file, rel_path)
-				|| !WriteBaselineToTempWithFallback(st.repo_root, rel_path, g_settings.baseline,
-						base_temp, effective_baseline)) {
+		std::string rel_path, text;
+		const bool available = GetRelativePath(st.repo_root, st.file, rel_path)
+				&& ReadBaselineWithFallback(st.repo_root, rel_path, g_settings.baseline,
+						text, effective_baseline);
+		if (!available || !WriteTextToTempFile(text, base_temp)) {
 			if (content_file.is_temp_path) {
 				unlink(st.temp_path.c_str());
 				st.temp_path.clear();
 			}
-			return false;
+			// Fall back for a missing baseline only. A failed write must be retried.
+			return !available && RunDiffCommand(st.repo_root, st.file, out, effective_baseline);
 		}
 		base_path = base_temp;
 	}
@@ -1122,8 +1120,9 @@ static void UpdateEditorState(EditorState &st)
 	std::string out;
 	std::string effective_baseline = g_settings.baseline;
 
-	if (!TryRunEditorBufferDiff(ei, st, out, effective_baseline)) {
-		RunDiffCommand(st.repo_root, st.file, out, effective_baseline);
+	if (!RunEditorDiff(ei, st, out, effective_baseline)) {
+		st.dirty = true;
+		return;
 	}
 
 	st.baseline_label.clear();

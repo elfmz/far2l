@@ -22,7 +22,7 @@ DWORD GetLastError() { return error; }
 void CloseHandle(HANDLE h) {
     // A failed open creates no handle. A failed query must keep handle 1 open.
     assert(error != ENOENT);
-    assert(h == (error == EIO ? 2 : 1));
+    assert(h == (error == EIO || closed == 4 ? 2 : 1));
     ++closed;
 }
 struct file {
@@ -38,11 +38,11 @@ struct file {
         ++opened; h = 2; return 0;
     }
     DWORD get_file_size(HANDLE, UINT64&) const;
-    void close() {CloseHandle(_handle);}
+    void close();
     DWORD switch_mode();
 };
 ''' + section('plugins/hexitor/src/file.cpp', 'DWORD file::get_file_size(', 'DWORD file::set_position(') +
-      section('plugins/hexitor/src/file.cpp', 'DWORD file::switch_mode()', 'DWORD file::read(') + r'''
+      section('plugins/hexitor/src/file.cpp', 'void file::close()', 'DWORD file::read(') + r'''
 int main(){
     for (bool writable : {false, true}) {
         file f;
@@ -61,6 +61,9 @@ int main(){
         assert(f.switch_mode() == 0);
         assert(f._handle == 2 && f._rw_mode != writable && f._size == 8);
         assert(queries == 4 && opened == 4 && closed == 4);
+        f.close();
+        f.close();
+        assert(f._handle == INVALID_HANDLE_VALUE && closed == 5);
     }
 }
 ''')

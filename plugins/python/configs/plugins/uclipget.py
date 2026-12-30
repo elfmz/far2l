@@ -44,9 +44,31 @@ def _rename_atomic(path, target, exchange):
         raise OSError(code, os.strerror(code))
 
 
+def _restrict_stage(directory):
+    # Restore owner search permission without clearing an inherited setgid bit.
+    os.chmod(directory, 0o700 | (os.stat(directory).st_mode & stat.S_ISGID))
+    if sys.platform != 'darwin':
+        return
+    # Darwin can inherit directory ACL entries independently of the mode bits.
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.acl_init.restype = ctypes.c_void_p
+    empty = libc.acl_init(0)
+    if not empty:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    try:
+        if libc.acl_set_link_np(os.fsencode(directory), 0x100, ctypes.c_void_p(empty)):  # ACL_TYPE_EXTENDED
+            code = ctypes.get_errno()
+            if code != errno.ENOTSUP:
+                raise OSError(code, os.strerror(code))
+    finally:
+        libc.acl_free(ctypes.c_void_p(empty))
+
+
 def _open_stage(path, target, is_new):
     if not is_new:
-        return open(path, 'xb')
+        # Keep the replacement private until the complete data is ready.
+        return open(path, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600))
 
     # Create an empty file directly in the target directory to inherit its
     # group and file-only ACLs. Move it into private storage before writing.
@@ -138,8 +160,7 @@ def _copy_file(source, destination):
     path = os.path.join(staging, 'data')
     cleanup = True
     try:
-        # Inherited default ACLs can remove the directory search bit.
-        os.chmod(staging, 0o700 | (os.stat(staging).st_mode & stat.S_ISGID))
+        _restrict_stage(staging)
         with open(source, 'rb') as reader, _open_stage(path, target, prior is None) as writer:
             if _version(os.fstat(reader.fileno())) != _version(original):
                 raise OSError('Source changed before copy')

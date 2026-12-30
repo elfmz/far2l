@@ -170,8 +170,8 @@ class PythonClipboard(unittest.TestCase):
                     self.target.write_bytes(b'prior')
                 real_open = open
 
-                def opening(path, mode):
-                    f = real_open(path, mode)
+                def opening(path, mode, **kwargs):
+                    f = real_open(path, mode, **kwargs)
                     if fault == 'full' and mode in ('wb', 'xb'):
                         original_write = f.write
 
@@ -270,6 +270,30 @@ class PythonClipboard(unittest.TestCase):
                 else:
                     self.assertFalse(self.target.exists())
                 self.assertEqual(self.source.read_bytes(), self.content)
+
+    def test_replacement_starts_private(self):
+        self.target.write_bytes(b'prior')
+        self.target.chmod(0o640)
+        if sys.platform == 'darwin':
+            subprocess.run(['chmod', '+a', 'everyone allow readattr,directory_inherit,only_inherit',
+                            self.right], check=True)
+
+        def copy(reader, writer):
+            self.assertEqual(os.fstat(writer.fileno()).st_mode & 0o777, 0o600)
+            if sys.platform == 'darwin':
+                directory = Path(writer.name).parent
+                self.assertNotIn(b'everyone', subprocess.check_output(['ls', '-lde', directory]))
+            writer.write(reader.read())
+
+        old = os.umask(0o022)
+        try:
+            with patch('shutil.copyfileobj', side_effect=copy) as stream:
+                self.get.CopyFiles(self.clip.payload[URI])
+                stream.assert_called_once()
+        finally:
+            os.umask(old)
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.target.read_bytes(), self.content)
 
     def test_interrupted_staging(self):
         def interrupt(reader, writer):

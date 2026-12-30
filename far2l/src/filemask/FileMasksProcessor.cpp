@@ -72,17 +72,38 @@ static wchar_t *FindExcludeChar(wchar_t *masks)
 bool SingleFileMask::Set(const wchar_t *Masks, DWORD Flags)
 {
 	Mask = Masks;
+	// The wildcard matcher already treats a leading '*' and a literal tail as
+	// a suffix match. Classify that case once, when parsing the mask.
+	const wchar_t *mask = Mask.CPtr();
+	LiteralSuffixLength = mask[0] == L'*' && !wcspbrk(mask + 1, L"*?[") ? Mask.GetLength() - 1 : 0;
 	return !Mask.IsEmpty();
 }
 
 bool SingleFileMask::Compare(const wchar_t *Name, bool ignorecase) const
 {
-	return CmpName(Mask.CPtr(), Name, false, ignorecase);
+	if (!LiteralSuffixLength || !Name)
+		return CmpName(Mask.CPtr(), Name, false, ignorecase);
+
+	const size_t length = wcslen(Name);
+	if (length < LiteralSuffixLength)
+		return false;
+
+	const wchar_t *tail = Name + length - LiteralSuffixLength;
+	const wchar_t *suffix = Mask.CPtr() + 1;
+	if (!ignorecase)
+		return wmemcmp(tail, suffix, LiteralSuffixLength) == 0;
+
+	for (size_t i = 0; i < LiteralSuffixLength; ++i) {
+		if (Upper(tail[i]) != Upper(suffix[i]))
+			return false;
+	}
+	return true;
 }
 
 void SingleFileMask::Reset()
 {
 	Mask.Clear();
+	LiteralSuffixLength = 0;
 }
 
 RegexMask::RegexMask() : re(nullptr)

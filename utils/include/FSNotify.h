@@ -5,6 +5,8 @@ struct IFSNotify
 {
 	virtual ~IFSNotify() {};
 	virtual bool Check() const noexcept = 0;
+	// Clear queued changes before scanning, provided this watch still covers the path.
+	virtual bool Reset() noexcept { return false; }
 };
 
 enum FSNotifyWhat

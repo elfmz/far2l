@@ -43,6 +43,7 @@ enum GETDIRINFOFLAGS
 	GETDIRINFO_SCANSYMLINKDEF  = 0x00000008,
 	GETDIRINFO_EXTRASUMMARY    = 0x00000020,
 	GETDIRINFO_PANELBREAK      = 0x00000040, // F3: interrupt on panel input, including mouse clicks
+	GETDIRINFO_COPY_PREFLIGHT  = 0x00000080,
 };
 
 enum class DirInfoMousePress { Interrupt, AwaitRelease, Ignore };

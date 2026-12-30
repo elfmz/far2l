@@ -48,6 +48,10 @@ enum ReparsePointTypes
 
 int WINAPI GetNumberOfLinks(const wchar_t *Name);
 int WINAPI MkHardLink(const wchar_t *ExistingName, const wchar_t *NewName);
+#if defined(__APPLE__) || defined(__linux__)
+struct stat;
+int ReplaceHardLink(const wchar_t *existingName, const wchar_t *newName, const struct stat &approved);
+#endif
 int WINAPI
 MkSymLink(const wchar_t *ExistingName, const wchar_t *NewName, ReparsePointTypes LinkType, bool CanShowMsg);
 int WINAPI FarMkLink(const wchar_t *ExistingName, const wchar_t *NewName, DWORD Flags);

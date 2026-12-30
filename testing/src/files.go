@@ -178,74 +178,95 @@ func aux_Mkfiles(pathes []string, mode os.FileMode, min_size uint64, max_size ui
 	return out
 }
 
-var g_hash_data, g_hash_name, g_hash_mode, g_hash_link, g_hash_times bool
-var g_hash_hide_path string
-var g_hash hash.Hash
-
-func EnhashString(s string) {
-	g_hash.Write([]byte(s))
+type hashOptions struct {
+	data, name, link, mode, times bool
 }
 
-func EnhashFileData(path string) {
+func hashField(h hash.Hash, value string) {
+	fmt.Fprintf(h, "%d:", len(value))
+	io.WriteString(h, value)
+}
+
+func hashFileData(h hash.Hash, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		EnhashString("ERR:" + err.Error())
-		log.Printf("EnhashFileData:" + err.Error())
-		return
+		return err
 	}
 	defer f.Close()
-	if _, err := io.Copy(g_hash, f); err != nil {
-		EnhashString("ERR:" + err.Error())
-		log.Printf("EnhashFileData:" + err.Error())
+
+	content := sha256.New()
+	if _, err := io.Copy(content, f); err != nil {
+		return err
 	}
+	hashField(h, string(content.Sum(nil)))
+	return nil
 }
 
-func EnhashFSObject(path string) bool {
+func hashObject(h hash.Hash, path, relative string, opt hashOptions) error {
 	var fi fs.FileInfo
 	var err error
-	if g_hash_link {
+	if opt.link {
 		fi, err = os.Lstat(path)
 	} else {
 		fi, err = os.Stat(path)
 	}
-	if g_hash_name && path != g_hash_hide_path {
-		EnhashString(path)
-	}
 	if err != nil {
-		log.Printf("Stat error %s while enhashing %s", err.Error(), path)
-		return false
+		return err
 	}
-	if g_hash_mode {
-		EnhashString(fi.Mode().String())
+	hashField(h, fi.Mode().Type().String())
+	if opt.name {
+		hashField(h, filepath.ToSlash(relative))
 	}
-	if g_hash_times {
-		// one second precision to avoid rounding errors
-		EnhashString( fi.ModTime().Format(time.Stamp))
+	if opt.mode {
+		hashField(h, fi.Mode().String())
 	}
-	if g_hash_data {
-		if (fi.Mode() & fs.ModeSymlink) != 0 {
-			if dst, err := os.Readlink(path); err == nil {
-				EnhashString(dst)
-			} else {
-				EnhashString(err.Error())
-			}
-			return false
+	if opt.times {
+		hashField(h, fi.ModTime().UTC().Truncate(time.Second).Format(time.RFC3339))
+	}
+	if opt.data && fi.Mode()&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
 		}
-		if fi.Mode().IsRegular() {
-			EnhashFileData(path)
-			return false
-		}
+		hashField(h, target)
 	}
-	return fi.IsDir()
-}
-
-func walkHash(path string, de fs.DirEntry, err error) error {
+	if opt.data && fi.Mode().IsRegular() {
+		return hashFileData(h, path)
+	}
 	return nil
 }
 
+func hashPaths(paths []string, opt hashOptions) (string, error) {
+	h := sha256.New()
+	for _, root := range paths {
+		hashField(h, "root")
+		err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			hashField(h, "entry")
+			return hashObject(h, path, relative, opt)
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
 func aux_CheckFilesDataSame(path1, path2 string) bool {
-	hash1:= aux_HashPath(path1, true, false, false, false, false)
-	hash2:= aux_HashPath(path2, true, false, false, false, false)
+	hash1 := aux_HashPath(path1, true, false, false, false, false)
+	if hash1 == "" {
+		return false
+	}
+	hash2 := aux_HashPath(path2, true, false, false, false, false)
+	if hash2 == "" {
+		return false
+	}
 	if (hash1 != hash2) {
 		setErrorString("Files data differs: " + path1 + ":" + hash1 + " vs " + path2 + ":" + hash2)
 		return false
@@ -260,19 +281,13 @@ func aux_HashPath(path string, hash_data bool, hash_name bool, hash_link bool, h
 
 func aux_HashPathes(pathes []string, hash_data bool, hash_name bool, hash_link bool, hash_mode bool, hash_times bool) string {
 	performAutoSync()
-	g_hash_data = hash_data
-	g_hash_name = hash_name
-	g_hash_link = hash_link
-	g_hash_mode = hash_mode
-	g_hash_times = hash_times
-	g_hash = sha256.New()
-	for _, path := range pathes {
-		g_hash_hide_path = path
-		if EnhashFSObject(path) {
-			filepath.WalkDir(path, walkHash)
-		}
+	result, err := hashPaths(pathes, hashOptions{
+		data: hash_data, name: hash_name, link: hash_link, mode: hash_mode, times: hash_times,
+	})
+	if err != nil {
+		setErrorString(err.Error())
 	}
-	return fmt.Sprintf("%x", g_hash.Sum(nil))
+	return result
 }
 
 func aux_Exists(path string) bool {

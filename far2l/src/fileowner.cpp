@@ -132,26 +132,24 @@ bool WINAPI GetFileGroupIDShow(const wchar_t *Computer, const wchar_t *Name,
 	return false;
 }
 
-bool SetOwner(LPCWSTR Object, LPCWSTR Owner)
+std::optional<uid_t> OwnerIDByName(LPCWSTR Owner)
 {
-	struct passwd *p = getpwnam(Wide2MB(Owner).c_str());
-	if (p) {
-		if (sdc_chown(Wide2MB(Object).c_str(), p->pw_uid, -1) == 0)
-			return true;
-	} else
-		perror("getpwnam");
-
-	return false;
+	const auto name = Wide2MB(Owner);
+	errno = 0;
+	if (const auto *entry = getpwnam(name.c_str()))
+		return entry->pw_uid;
+	if (!errno)
+		errno = ENOENT;
+	return {};
 }
 
-bool SetGroup(LPCWSTR Object, LPCWSTR Group)
+std::optional<gid_t> GroupIDByName(LPCWSTR Group)
 {
-	struct group *g = getgrnam(Wide2MB(Group).c_str());
-	if (g) {
-		if (sdc_chown(Wide2MB(Object).c_str(), -1, g->gr_gid) == 0)
-			return true;
-	} else
-		perror("getgrnam");
-
-	return false;
+	const auto name = Wide2MB(Group);
+	errno = 0;
+	if (const auto *entry = getgrnam(name.c_str()))
+		return entry->gr_gid;
+	if (!errno)
+		errno = ENOENT;
+	return {};
 }

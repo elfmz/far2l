@@ -136,21 +136,32 @@ MenuRegToFile(const wchar_t *MenuKey, File &MenuFile, CachedWrite &CW, bool Sing
 	}
 }
 
-void MenuFileToReg(const wchar_t *MenuKey, File &MenuFile, GetFileString &GetStr, bool SingleItemMenu = false,
-		UINT MenuCP = CP_WIDE_LE)
+static bool ReadMenuLines(File &file, UINT &codePage, std::vector<std::wstring> &lines)
 {
-	INT64 Pos = 0;
-	MenuFile.GetPointer(Pos);
-	if (!Pos) {
-		if (!GetFileFormat(MenuFile, MenuCP))
-			MenuCP = CP_UTF8;
+	bool readError = false;
+	if (!GetFileFormat(file, codePage, nullptr, true, &readError)) {
+		if (readError) return false;
+		codePage = CP_UTF8;
 	}
 
-	LPWSTR MenuStr = nullptr;
-	int MenuStrLength = 0;
+	GetFileString reader(file);
+	LPWSTR line = nullptr;
+	int length = 0;
+	int result;
+	while ((result = reader.GetString(&line, codePage, length)) > 0) {
+		RemoveTrailingSpaces(line);
+		lines.emplace_back(line);
+	}
+	return result == 0 && !reader.HasReadError() && reader.IsConversionValid();
+}
+
+static void ImportMenuLines(const wchar_t *MenuKey, std::vector<std::wstring> &lines, size_t &index,
+		bool SingleItemMenu, UINT MenuCP)
+{
 	int KeyNumber = -1, CommandNumber = 0;
 
-	while (GetStr.GetString(&MenuStr, MenuCP, MenuStrLength)) {
+	while (index < lines.size()) {
+		auto *MenuStr = lines[index++].data();
 		FARString strItemKey;
 
 		if (!SingleItemMenu)
@@ -158,13 +169,11 @@ void MenuFileToReg(const wchar_t *MenuKey, File &MenuFile, GetFileString &GetStr
 		else
 			strItemKey = MenuKey;
 
-		RemoveTrailingSpaces(MenuStr);
-
 		if (!*MenuStr)
 			continue;
 
 		if (*MenuStr == L'{' && KeyNumber >= 0) {
-			MenuFileToReg(strItemKey, MenuFile, GetStr, false, MenuCP);
+			ImportMenuLines(strItemKey, lines, index, false, MenuCP);
 			continue;
 		}
 
@@ -188,7 +197,7 @@ void MenuFileToReg(const wchar_t *MenuKey, File &MenuFile, GetFileString &GetStr
 			FARString strHotKey = MenuStr;
 			FARString strLabel = ChPtr + 1;
 			RemoveLeadingSpaces(strLabel);
-			bool SubMenu = (GetStr.PeekString(&MenuStr, MenuCP, MenuStrLength) && *MenuStr == L'{');
+			bool SubMenu = index < lines.size() && !lines[index].empty() && lines[index].front() == L'{';
 
 			// Support for old 1.x separator format
 			if (MenuCP == CP_OEMCP && strHotKey == L"-" && strLabel.IsEmpty()) {
@@ -214,6 +223,21 @@ void MenuFileToReg(const wchar_t *MenuKey, File &MenuFile, GetFileString &GetStr
 
 		SingleItemMenu = false;
 	}
+}
+
+static bool MenuFileToReg(const FARString &key, File &file, bool single = false)
+{
+	// A refill error can occur inside a submenu or while looking ahead.
+	// Keep the live configuration untouched until the entire input is available.
+	std::vector<std::wstring> lines;
+	UINT codePage = CP_WIDE_LE;
+	const bool complete = ReadMenuLines(file, codePage, lines);
+	if (!file.Close() || !complete) return false;
+	ConfigWriter(key.GetMB()).RemoveSection();
+	ConfigReaderScope::Update(s_cfg_reader);
+	size_t index = 0;
+	ImportMenuLines(key, lines, index, single, codePage);
+	return true;
 }
 
 void UserMenu::Present(bool ChoiceMenuType)
@@ -277,9 +301,11 @@ void UserMenu::ProcessUserMenu(bool ChoiceMenuType)
 					: false;
 			if (FileOpened) {
 				// сливаем содержимое в реестр "на запасной путь" и оттуда будем пользовать
-				GetFileString GetStr(MenuFile);
-				MenuFileToReg(strLocalMenuKey, MenuFile, GetStr);
-				MenuFile.Close();
+				if (!MenuFileToReg(strLocalMenuKey, MenuFile)) {
+					Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::UserMenuTitle, Msg::CopyReadError,
+							strMenuFileFullPath, Msg::Ok);
+					return;
+				}
 			} else {
 				// Файл не открылся. Смотрим дальше.
 				if (MenuMode == MM_FAR)		// был в %FARHOME%?
@@ -650,24 +676,18 @@ int UserMenu::ProcessSingleMenu(const wchar_t *MenuKey, int MenuPos, const wchar
 							ShellEditor.SetDynamicallyBorn(false);
 							FrameManager->ExecuteModalEV();
 
-							if (!ShellEditor.IsFileChanged()
-									|| (!MenuFile.Open(strMenuFileName, GENERIC_READ, FILE_SHARE_READ,
-											nullptr, OPEN_EXISTING))) {
+							if (!ShellEditor.IsFileChanged()) {
 								apiDeleteFile(strMenuFileName);
-
-								if (Key == KEY_ALTSHIFTF4)	// для текущего пункта меню закрывать не надо
-									break;
-
+								if (Key == KEY_ALTSHIFTF4) break;
 								return 0;
 							}
 						}
-						{
-							ConfigWriter(strCurrentKey.GetMB()).RemoveSection();
+						if (!MenuFile.Open(strMenuFileName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING)
+								|| !MenuFileToReg(strCurrentKey, MenuFile, Key == KEY_ALTSHIFTF4)) {
+							Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::UserMenuTitle, Msg::CopyReadError,
+									strMenuFileName, Msg::Ok);
+							break;
 						}
-						ConfigReaderScope::Update(s_cfg_reader);
-						GetFileString GetStr(MenuFile);
-						MenuFileToReg(strCurrentKey, MenuFile, GetStr, Key == KEY_ALTSHIFTF4);
-						MenuFile.Close();
 						apiDeleteFile(strMenuFileName);
 						MenuModified = true;
 						UserMenu.Hide();

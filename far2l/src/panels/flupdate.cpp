@@ -33,6 +33,13 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "headers.hpp"
 
+#include <algorithm>
+#include <vector>
+#ifdef TESTING
+#include <chrono>
+#include <cstdlib>
+#endif
+
 #include "filelist.hpp"
 #include "colors.hpp"
 #include "lang.hpp"
@@ -146,7 +153,9 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 	FileListItem *CurPtr = nullptr;
 	ListDataVec OldData;
 	FARString strCurName, strNextCurName;
+#if !defined(__linux__) && !defined(__APPLE__)
 	CloseChangeNotification();
+#endif
 
 	if (this != CtrlObject->Cp()->LeftPanel && this != CtrlObject->Cp()->RightPanel)
 		return;
@@ -158,6 +167,7 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 	{
 		FARString strReadDir = strCurDir;
 		if (!SetCurPath()) {
+			CloseChangeNotification();
 			if (strCurDir == strReadDir)
 				strFailedReadDir = strReadDir;
 			else
@@ -186,6 +196,13 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		}
 	}
 	strFailedReadDir.Clear();
+#if defined(__linux__) || defined(__APPLE__)
+	// Start watching before reading the directory. Events generated during
+	// enumeration stay pending for a subsequent refresh.
+	if (!ListChange || ListChangePath != strCurDir || ListChangeRemoteEnabled != (Opt.AutoUpdateRemoteDrive != 0)
+			|| !ListChange->Reset())
+		CreateChangeNotification(FALSE);
+#endif
 	SortGroupsRead = FALSE;
 
 	if (GetFocus())
@@ -253,21 +270,47 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 	bool bCurDirRoot = IsLocalRootPath(strCurDir) || IsLocalPrefixRootPath(strCurDir)
 			|| IsLocalVolumeRootPath(strCurDir);
 
-	// BUGBUG!!! // что это?
-	::FindFile Find(L"*", true,
-			CanBeAnnoying ? FIND_FILE_FLAG_NO_CUR_UP
-						: FIND_FILE_FLAG_NO_CUR_UP | FIND_FILE_FLAG_NOT_ANNOYING);
-	DWORD FindErrorCode = ERROR_SUCCESS;
 	bool UseFilter = Filter->IsEnabledOnPanel();
 	bool ReadCustomData = IsColumnDisplayed(CUSTOM_COLUMN0) != 0;
+	DWORD findFlags = FIND_FILE_FLAG_NO_CUR_UP;
+	if (!CanBeAnnoying)
+		findFlags|= FIND_FILE_FLAG_NOT_ANNOYING;
+#ifdef __APPLE__
+	MayHaveUnorderedEntries = SortMode != UNSORTED && !NumericSort && !ReadCustomData
+			&& AnotherPanel->GetMode() != PLUGIN_PANEL;
+	if (MayHaveUnorderedEntries)
+		findFlags|= FIND_FILE_FLAG_ALLOW_UNORDERED;
+#endif
+#ifdef TESTING
+	using ReadClock = std::chrono::steady_clock;
+	const bool profileRead = std::getenv("FAR2L_TEST_PANEL_PROFILE") != nullptr;
+	const auto cursorStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
+	::FindFile Find(L"*", true, findFlags);
+	DWORD FindErrorCode = ERROR_SUCCESS;
+#ifdef TESTING
+	const auto loopStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+	ReadClock::duration cursorReads{};
+#endif
 
 	CachedFileOwnerLookup cached_owners;
 	CachedFileGroupLookup cached_groups;
 
 	DWORD StartTime = WINPORT(GetTickCount)();
 
-	while (Find.Get(fdata)) {
-		FindErrorCode = WINPORT(GetLastError)();
+	for (;;) {
+#ifdef TESTING
+		const auto getStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
+		const bool found = Find.Get(fdata);
+		if (!found)
+			FindErrorCode = WINPORT(GetLastError)();
+#ifdef TESTING
+		if (profileRead)
+			cursorReads += ReadClock::now() - getStart;
+#endif
+		if (!found)
+			break;
 
 		if ((Opt.ShowHidden || !(fdata.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
 				&& (!UseFilter || Filter->FileInFilter(fdata))) {
@@ -359,6 +402,9 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		}
 	}
 
+#ifdef TESTING
+	const auto loopEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (!(FindErrorCode == ERROR_SUCCESS || FindErrorCode == ERROR_NO_MORE_FILES
 				|| FindErrorCode == ERROR_FILE_NOT_FOUND))
 		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::ReadFolderError, Msg::Ok);
@@ -437,16 +483,35 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		}
 	}
 
+#ifdef TESTING
+	const auto highlightStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (Opt.Highlight && !ListData.IsEmpty())
 		CtrlObject->HiFiles->GetHiColor(&ListData[0], ListData.Count(), false, &MarkLM);
+#ifdef TESTING
+	const auto highlightEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
+#if !defined(__linux__) && !defined(__APPLE__)
 	CreateChangeNotification(FALSE);
+#endif
 	CorrectPosition();
 
+#ifdef TESTING
+	const auto selectionStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	if (KeepSelection || PrevSelFileCount > 0) {
-		MoveSelection(ListData, OldData);
+		// ReadFileNames builds unselected items. Restore old state only when present.
+		const bool has_old_state = std::any_of(OldData.begin(), OldData.end(), [](const FileListItem *item) {
+			return item->Selected || item->PrevSelected || item->ShowFolderSize;
+		});
+		if (has_old_state)
+			MoveSelection(ListData, OldData, true);
 		OldData.Clear();
 	}
+#ifdef TESTING
+	const auto selectionEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
 	if (SortGroups)
 		ReadSortGroups(false);
@@ -456,7 +521,13 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		ClearSelection();
 	}
 
+#ifdef TESTING
+	const auto sortStart = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 	SortFileList(FALSE);
+#ifdef TESTING
+	const auto sortEnd = profileRead ? ReadClock::now() : ReadClock::time_point{};
+#endif
 
 	if (CurFile >= ListData.Count() || StrCmp(ListData[CurFile]->strName, strCurName))
 		if (!GoToFile(strCurName) && !strNextCurName.IsEmpty())
@@ -472,6 +543,18 @@ void FileList::ReadFileNames(int KeepSelection, int IgnoreVisible, int DrawMessa
 		SetTitle();
 
 	FarChDir(strSaveDir);	//???
+#ifdef TESTING
+	if (profileRead) {
+		using Microseconds = std::chrono::duration<double, std::micro>;
+		fprintf(stderr, "PanelRead cursor_us=%.0f item_us=%.0f highlight_us=%.0f selection_us=%.0f sort_us=%.0f ready_us=%.0f"
+				" entries=%zu error=%u path=%s\n",
+				Microseconds(loopStart - cursorStart + cursorReads).count(),
+				Microseconds(loopEnd - loopStart - cursorReads).count(), Microseconds(highlightEnd - highlightStart).count(),
+				Microseconds(selectionEnd - selectionStart).count(),
+				Microseconds(sortEnd - sortStart).count(), Microseconds(ReadClock::now() - cursorStart).count(),
+				static_cast<size_t>(ListData.Count()), FindErrorCode, strCurDir.GetMB().c_str());
+	}
+#endif
 }
 
 /*
@@ -544,14 +627,22 @@ void FileList::CreateChangeNotification(int CheckTree)
 	}
 
 	if (Opt.AutoUpdateRemoteDrive || (!Opt.AutoUpdateRemoteDrive && DriveType != DRIVE_REMOTE)) {
-		ListChange.reset();
 		ListChange.reset(IFSNotify_Create(strCurDir.GetMB(), CheckTree != FALSE, FSNW_NAMES_AND_STATS));
+#if defined(__linux__) || defined(__APPLE__)
+		if (ListChange && !CheckTree) {
+			ListChangePath = strCurDir;
+			ListChangeRemoteEnabled = Opt.AutoUpdateRemoteDrive != 0;
+		}
+#endif
 	}
 }
 
 void FileList::CloseChangeNotification()
 {
 	ListChange.reset();
+#if defined(__linux__) || defined(__APPLE__)
+	ListChangePath.Clear();
+#endif
 }
 
 static int _cdecl SortSearchList(const void *el1, const void *el2)
@@ -560,17 +651,48 @@ static int _cdecl SortSearchList(const void *el1, const void *el2)
 	return StrCmp(SPtr1[0]->strName, SPtr2[0]->strName);
 }
 
-void FileList::MoveSelection(ListDataVec &NewList, ListDataVec &OldList)
+void FileList::MoveSelection(ListDataVec &NewList, ListDataVec &OldList, bool FreshItems)
 {
 	SelFileCount = 0;
 	SelFileSize = 0;
 	CacheSelIndex = -1;
 	CacheSelClearIndex = -1;
-	far_qsort(OldList.Data(), OldList.Count(), sizeof(*OldList.Data()), SortSearchList);
+	auto *oldItems = OldList.Data();
+	size_t oldCount = OldList.Count();
+	if (!oldCount)
+		return;
+	std::vector<FileListItem *> sparse;
+	if (FreshItems && oldCount >= 128) {
+		const size_t limit = oldCount / 8;
+		for (auto *item : OldList) {
+			if (item->Selected || item->PrevSelected || item->ShowFolderSize) {
+				sparse.push_back(item);
+				if (sparse.size() > limit)
+					break;
+			}
+		}
+		if (sparse.empty())
+			return;
+		if (sparse.size() <= limit) {
+			far_qsort(sparse.data(), sparse.size(), sizeof(*sparse.data()), SortSearchList);
+			// StrCmp also equates some different Unicode spellings. Keep the
+			// original lookup if one of those names has ambiguous old state.
+			const bool ambiguous = std::any_of(OldList.begin(), OldList.end(), [&](FileListItem *item) {
+				const auto match = static_cast<FileListItem **>(bsearch(&item, sparse.data(), sparse.size(),
+						sizeof(*sparse.data()), SortSearchList));
+				return match && *match != item;
+			});
+			if (!ambiguous) {
+				oldItems = sparse.data();
+				oldCount = sparse.size();
+			}
+		}
+	}
+	if (oldItems != sparse.data())
+		far_qsort(oldItems, oldCount, sizeof(*oldItems), SortSearchList);
 
 	for (auto &NewItem : NewList) {
-		FileListItem **OldPtr = (FileListItem **)bsearch(&NewItem, OldList.Data(), OldList.Count(),
-				sizeof(*OldList.Data()), SortSearchList);
+		auto OldPtr = static_cast<FileListItem **>(bsearch(&NewItem, oldItems, oldCount, sizeof(*oldItems), SortSearchList));
 
 		if (OldPtr) {
 			if ((*OldPtr)->ShowFolderSize) {
@@ -774,11 +896,16 @@ void FileList::ReadDiz(PluginPanelItem *ItemList, int ItemLength, DWORD dwFlags)
 		return;
 
 	DizRead = TRUE;
-	Diz.Reset();
 
 	if (PanelMode == NORMAL_PANEL) {
-		Diz.Read(strCurDir);
+		// A panel refresh must keep edits that the last flush could not save.
+		if (PendingDizPath.IsEmpty() || PendingDizPath != strCurDir) {
+			PendingDizPath.Clear();
+			Diz.Read(strCurDir);
+		}
 	} else {
+		PendingDizPath.Clear();
+		Diz.Reset();
 		PluginPanelItem *PanelData = nullptr;
 		int PluginFileCount = 0;
 		OpenPluginInfo Info;

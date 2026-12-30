@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+#include <vector>
 
 /*
 dizlist.hpp
@@ -33,6 +35,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <map>
+#include <string_view>
+#include <sys/stat.h>
+
 struct DizRecord
 {
 	wchar_t *DizText;
@@ -48,29 +54,48 @@ private:
 	FARString strDizFileName;
 	DizRecord *DizData;
 	int DizCount;
-	int *IndexData;
-	int IndexCount;
+	struct NameLess {
+		bool operator()(std::wstring_view a, std::wstring_view b) const;
+	};
+	// Record text is separately allocated and stays stable when DizData grows.
+	std::multimap<std::wstring_view, int, NameLess> Index;
 	bool Modified;
-	bool NeedRebuild;
 	UINT OrigCodePage;
 	char *AnsiBuf;
+	struct Change {
+		std::wstring name;
+		int record; // -1 for deletion, otherwise the newly appended record
+		int original = -1;
+		int next = -1;
+		size_t count = 0;
+	};
+	std::vector<Change> Changes;
+	std::vector<std::wstring> FailedWrite;
+	size_t FailedChanges = 0;
+	bool PartialWrite = false;
+	bool RewriteVisible = false;
+	struct stat PartialVersion{};
+	bool CanRepair() const;
+	int RecordEnd(int pos) const;
+	bool SameRecord(int pos, const DizList &other, int otherPos) const;
 
 private:
 	int GetDizPos(const wchar_t *Name, int *TextPos);
 	int GetDizPosEx(const wchar_t *Name, int *TextPos);
 	bool AddRecord(const wchar_t *DizText);
-	void BuildIndex();
+	bool Write(const wchar_t *Path, const wchar_t *DizName, bool repair = false);
 
 public:
 	DizList();
 	~DizList();
 
 public:
-	void Read(const wchar_t *Path, const wchar_t *DizName = nullptr, bool silent = false);
+	bool Read(const wchar_t *Path, const wchar_t *DizName = nullptr, bool silent = false);
 	void Reset();
 	const wchar_t *GetDizTextAddr(const wchar_t *Name, const int64_t FileSize);
 	bool DeleteDiz(const wchar_t *Name);
-	bool Flush(const wchar_t *Path, const wchar_t *DizName = nullptr);
+	bool RenameSaved(const wchar_t *Name, const DizList &committed);
+	bool Flush(const wchar_t *Path, const wchar_t *DizName = nullptr, bool keepMerged = false);
 	bool AddDizText(const wchar_t *Name, const wchar_t *DizText);
 	bool CopyDiz(const wchar_t *Name, const wchar_t *DestName, DizList *DestDiz);
 	void GetDizName(FARString &strDizName);

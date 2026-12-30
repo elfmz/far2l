@@ -20,8 +20,153 @@
 #include <fcntl.h>
 
 #include "FSNotify.h"
+#include "ScopeHelpers.h"
 #include <utils.h>
 #include "../../WinPort/WinCompat.h"
+
+#if defined(__linux__) || defined(__APPLE__)
+
+// A panel polls its own directory. Keep notifications queued in the kernel
+// between polls, including while the panel is enumerating that directory.
+class DirectoryWatch final : public IFSNotify
+{
+	const std::string _path;
+	struct stat _identity{};
+	int _fd = -1;
+#ifdef __APPLE__
+	int _directory = -1;
+#endif
+	mutable bool _valid = false;
+	bool _usePathWatch = false;
+	mutable bool _changed = false;
+
+	bool SameDirectory() const noexcept
+	{
+		struct stat current{};
+		return stat(_path.c_str(), &current) == 0 && S_ISDIR(current.st_mode)
+			&& current.st_dev == _identity.st_dev && current.st_ino == _identity.st_ino;
+	}
+
+	bool ReadChanges() const noexcept
+	{
+		if (!_valid)
+			return false;
+#ifdef __APPLE__
+		const struct timespec no_wait{};
+		struct kevent event{};
+		const int count = kevent(_fd, nullptr, 0, &event, 1, &no_wait);
+		if (count > 0) {
+			_changed = true;
+			if ((event.flags & (EV_EOF | EV_ERROR)) || (event.fflags & (NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE)))
+				_valid = false;
+		} else if (count < 0 && errno != EINTR) {
+			_valid = false;
+		}
+		return count >= 0;
+#else
+		char buffer[4096];
+		// Bound work per poll even if another process continuously modifies the directory.
+		for (int attempt = 0; attempt < 4; ++attempt) {
+			const ssize_t bytes = read(_fd, buffer, sizeof(buffer));
+			if (bytes < 0 && errno == EINTR)
+				continue;
+			if (bytes < 0 && errno == EAGAIN)
+				return true;
+			if (bytes <= 0) {
+				_valid = false;
+				return false;
+			}
+			_changed = true;
+			for (ssize_t offset = 0; bytes - offset >= static_cast<ssize_t>(sizeof(inotify_event)); ) {
+				struct inotify_event event;
+				memcpy(&event, buffer + offset, sizeof(event));
+				if (event.mask & (IN_IGNORED | IN_Q_OVERFLOW | IN_UNMOUNT | IN_DELETE_SELF | IN_MOVE_SELF)) {
+					_valid = false;
+					return false;
+				}
+				offset += static_cast<ssize_t>(sizeof(event)) + event.len;
+			}
+		}
+		return false;
+#endif
+	}
+
+public:
+	DirectoryWatch(const std::string &path, FSNotifyWhat what) : _path(path)
+	{
+#ifdef __APPLE__
+		_directory = open(path.c_str(), O_EVTONLY | O_DIRECTORY | O_CLOEXEC);
+		if (_directory == -1 || fstat(_directory, &_identity) != 0)
+			return;
+		_fd = kqueue();
+		if (_fd == -1 || fcntl(_fd, F_SETFD, FD_CLOEXEC) == -1)
+			return;
+
+		unsigned int flags = NOTE_DELETE | NOTE_LINK | NOTE_RENAME | NOTE_REVOKE;
+		if (what == FSNW_NAMES_AND_STATS)
+			flags |= NOTE_EXTEND | NOTE_WRITE | NOTE_ATTRIB;
+		struct kevent event;
+		EV_SET(&event, _directory, EVFILT_VNODE, EV_ADD | EV_CLEAR, flags, 0, nullptr);
+		if (kevent(_fd, &event, 1, nullptr, 0, nullptr) == -1)
+			return;
+#else
+#ifdef O_PATH
+		constexpr int access_mode = O_PATH;
+#else
+		constexpr int access_mode = O_RDONLY;
+#endif
+		FDScope directory(open(path.c_str(), access_mode | O_DIRECTORY | O_CLOEXEC));
+		if (!directory.Valid() || fstat(directory, &_identity) != 0)
+			return;
+		_fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+		if (_fd == -1)
+			return;
+
+		uint32_t mask = IN_ONLYDIR | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE;
+		if (what == FSNW_NAMES_AND_STATS)
+			mask |= IN_MODIFY | IN_ATTRIB;
+		// Register the exact directory described by _identity, even if a
+		// symlink in the original path changes while installing the watch.
+		const auto pinned = std::string("/proc/self/fd/") + std::to_string(int(directory));
+		if (inotify_add_watch(_fd, pinned.c_str(), mask) == -1) {
+			// A chroot can lack procfs. A pathname watch still supports idle
+			// refresh, but it must be recreated on each panel scan.
+			_usePathWatch = (errno == ENOENT || errno == ENOTDIR || errno == EACCES
+					|| errno == EPERM || errno == ELOOP) && SameDirectory();
+			return;
+		}
+#endif
+		_valid = SameDirectory();
+	}
+
+	~DirectoryWatch() override
+	{
+		if (_fd != -1)
+			close(_fd);
+#ifdef __APPLE__
+		if (_directory != -1)
+			close(_directory);
+#endif
+	}
+
+	bool Valid() const noexcept { return _valid; }
+	bool UsePathWatch() const noexcept { return _usePathWatch; }
+
+	bool Check() const noexcept override
+	{
+		ReadChanges();
+		return _changed || !_valid;
+	}
+
+	bool Reset() noexcept override
+	{
+		_valid = ReadChanges() && _valid && SameDirectory();
+		_changed = false;
+		return _valid;
+	}
+};
+
+#endif
 
 #if defined(__CYGWIN__) || defined(__HAIKU__)
 
@@ -249,5 +394,15 @@ public:
 
 IFSNotify *IFSNotify_Create(const std::string &pathname, bool watch_subtree, FSNotifyWhat what)
 {
+#if defined(__linux__) || defined(__APPLE__)
+	if (!watch_subtree) {
+		auto *watch = new DirectoryWatch(pathname, what);
+		if (watch->Valid())
+			return watch;
+		const bool usePathWatch = watch->UsePathWatch();
+		delete watch;
+		if (!usePathWatch) return nullptr;
+	}
+#endif
 	return new FSNotify(pathname, watch_subtree, what);
 }

@@ -119,7 +119,9 @@ bool LoadTextFile(const FARString &Path, std::vector<FARString> &Lines,
 	bool SignatureFound = false;
 	// A comparison must decode both sides as accurately as possible, regardless
 	// of the editor's interactive auto-detection preference.
-	const bool FormatDetected = GetFileFormat(Src, CodePage, &SignatureFound, true);
+	bool readError = false;
+	const bool FormatDetected = GetFileFormat(Src, CodePage, &SignatureFound, true, &readError);
+	if (readError) return false;
 	const bool HeuristicallyDetected = FormatDetected && !SignatureFound && IsCodePageSupported(CodePage);
 	if (!FormatDetected || !IsCodePageSupported(CodePage))
 		CodePage = Opt.EdOpt.DefaultCodePage;

@@ -346,17 +346,19 @@ int _cdecl SortList(const void *el1, const void *el2)
 	FileListItem *SPtr1 = ((FileListItem **)el1)[0];
 	FileListItem *SPtr2 = ((FileListItem **)el2)[0];
 
-	if (SPtr1->strName.GetLength() == 2 && SPtr1->strName.At(0) == L'.' && SPtr1->strName.At(1) == L'.')
-		return -1;
-
-	if (SPtr2->strName.GetLength() == 2 && SPtr2->strName.At(0) == L'.' && SPtr2->strName.At(1) == L'.')
-		return 1;
+	if (SPtr1 == SPtr2) return 0;
+	const bool parent1 = SPtr1->strName.GetLength() == 2
+			&& SPtr1->strName.At(0) == L'.' && SPtr1->strName.At(1) == L'.';
+	const bool parent2 = SPtr2->strName.GetLength() == 2
+			&& SPtr2->strName.At(0) == L'.' && SPtr2->strName.At(1) == L'.';
+	if (parent1 || parent2) return parent1 == parent2 ? 0 : (parent1 ? -1 : 1);
 
 	if (ListSortMode == UNSORTED) {
 		if (ListSelectedFirst && SPtr1->Selected != SPtr2->Selected)
 			return SPtr1->Selected > SPtr2->Selected ? -1 : 1;
 
-		return (SPtr1->Position > SPtr2->Position) ? ListSortOrder : -ListSortOrder;
+		return SPtr1->Position == SPtr2->Position ? 0
+				: (SPtr1->Position > SPtr2->Position ? ListSortOrder : -ListSortOrder);
 	}
 
 	if (ListDirectoriesFirst) {
@@ -383,19 +385,14 @@ int _cdecl SortList(const void *el1, const void *el2)
 		return SPtr1->SortGroup < SPtr2->SortGroup ? -1 : 1;
 
 	if (hSortPlugin) {
-		DWORD SaveFlags1, SaveFlags2;
-		SaveFlags1 = SPtr1->UserFlags;
-		SaveFlags2 = SPtr2->UserFlags;
-		SPtr1->UserFlags = SPtr2->UserFlags = 0;
-		PluginPanelItem pi1, pi2;
-		FileList::FileListToPluginItem(SPtr1, &pi1);
-		FileList::FileListToPluginItem(SPtr2, &pi2);
-		SPtr1->UserFlags = SaveFlags1;
-		SPtr2->UserFlags = SaveFlags2;
+		PluginPanelItem pi1{}, pi2{};
+		FileList::FileListToPluginItemView(SPtr1, &pi1);
+		FileList::FileListToPluginItemView(SPtr2, &pi2);
+		// Compare historically sees only selection flags and borrowed user data.
+		pi1.Flags = SPtr1->Selected ? PPIF_SELECTED : 0;
+		pi2.Flags = SPtr2->Selected ? PPIF_SELECTED : 0;
 		int RetCode =
 				CtrlObject->Plugins.Compare(hSortPlugin, &pi1, &pi2, ListSortMode + (SM_UNSORTED - UNSORTED));
-		FileList::FreePluginPanelItem(&pi1);
-		FileList::FreePluginPanelItem(&pi2);
 
 		if (RetCode != -2)
 			return RetCode * ListSortOrder;
@@ -2431,7 +2428,7 @@ BOOL FileList::ChangeDir(const wchar_t *NewDir, BOOL IsUpdated)
 			if (!dot2Present && CurFile < ListData.Count() && !PluginsList.Empty()) {
 				PluginsListItem *Last = *PluginsList.Last();
 				if (Last) {
-					Last->Dir2CursorFile[strInfoCurDir] = ListData[CurFile]->strName;
+					Last->Dir2CursorFile.Remember(strInfoCurDir, ListData[CurFile]->strName);
 				}
 			}
 
@@ -2472,9 +2469,10 @@ BOOL FileList::ChangeDir(const wchar_t *NewDir, BOOL IsUpdated)
 				if (Last) {
 					OpenPluginInfo InfoNew;
 					CtrlObject->Plugins.GetOpenPluginInfo(hPlugin, &InfoNew);
-					auto it = Last->Dir2CursorFile.find(FARString(Info.CurDir));
-					if (it != Last->Dir2CursorFile.end())
-						Pos = FindFile(it->second);
+					if (InfoNew.CurDir) {
+						if (const auto *name = Last->Dir2CursorFile.Recall(InfoNew.CurDir))
+							Pos = FindFile(*name);
+					}
 				}
 			}
 
@@ -2934,6 +2932,11 @@ void FileList::SetSortMode0(int SortMode)
 {
 	FileList::SortMode = SortMode;
 
+#ifdef __APPLE__
+	if (SortMode == UNSORTED && MayHaveUnorderedEntries && PanelMode == NORMAL_PANEL)
+		Update(UPDATE_KEEP_SELECTION);
+	else
+#endif
 	if (!ListData.IsEmpty())
 		SortFileList(TRUE);
 
@@ -2943,6 +2946,11 @@ void FileList::SetSortMode0(int SortMode)
 void FileList::ChangeNumericSort(int Mode)
 {
 	Panel::ChangeNumericSort(Mode);
+#ifdef __APPLE__
+	if (NumericSort && MayHaveUnorderedEntries && PanelMode == NORMAL_PANEL)
+		Update(UPDATE_KEEP_SELECTION);
+	else
+#endif
 	SortFileList(TRUE);
 	Show();
 }
@@ -4016,8 +4024,19 @@ void FileList::DeleteDiz(const wchar_t *Name)
 
 void FileList::FlushDiz()
 {
-	if (PanelMode == NORMAL_PANEL)
-		Diz.Flush(strCurDir);
+	if (PanelMode == NORMAL_PANEL) {
+		if (Diz.Flush(strCurDir))
+			PendingDizPath.Clear();
+		else
+			PendingDizPath = strCurDir;
+	}
+}
+
+void FileList::DizRenameSaved(const wchar_t *Name, const DizList &committed)
+{
+	if (PanelMode == NORMAL_PANEL && !PendingDizPath.IsEmpty() && PendingDizPath == strCurDir
+			&& Diz.RenameSaved(Name, committed))
+		PendingDizPath.Clear();
 }
 
 void FileList::GetDizName(FARString &strDizName)
@@ -4026,9 +4045,9 @@ void FileList::GetDizName(FARString &strDizName)
 		Diz.GetDizName(strDizName);
 }
 
-void FileList::CopyDiz(const wchar_t *Name, const wchar_t *DestName, DizList *DestDiz)
+bool FileList::CopyDiz(const wchar_t *Name, const wchar_t *DestName, DizList *DestDiz)
 {
-	Diz.CopyDiz(Name, DestName, DestDiz);
+	return Diz.CopyDiz(Name, DestName, DestDiz);
 }
 
 void FileList::DescribeFiles()
@@ -4066,9 +4085,10 @@ void FileList::DescribeFiles()
 			Diz.AddDizText(strSelName, strDizText);
 		}
 
-		ClearLastGetSelection();
 		// BugZ#442 - Deselection is late when making file descriptions
 		FlushDiz();
+		if (!PendingDizPath.IsEmpty()) break;
+		ClearLastGetSelection();
 
 		// BugZ#863 - При редактировании группы дескрипшенов они не обновляются на ходу
 		// if (AnotherType==QVIEW_PANEL) continue; //TODO ???

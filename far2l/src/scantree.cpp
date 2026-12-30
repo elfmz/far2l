@@ -39,6 +39,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "config.hpp"
 #include "pathmix.hpp"
 #include "processname.hpp"
+#include "sudo.h"
 
 ScanTree::ScanTree(int RetUpDir, int Recurse, int ScanJunction)
 {
@@ -59,6 +60,7 @@ void ScanTree::SetFindPath(const wchar_t *Path, const wchar_t *Mask, const DWORD
 	}
 
 	ScanDirStack.clear();
+	EnumerationError = 0;
 
 	if (strFindPath != WGOOD_SLASH) {
 		DeleteEndSlash(strFindPath);
@@ -128,6 +130,11 @@ void ScanTree::CheckForEnterSubdir(FAR_FIND_DATA_EX *fdata)
 	StartEnumSubdir();
 }
 
+bool ScanTree::ChildOpenDenied() const
+{
+	return ScanDirStack.size() > 1 && ScanDirStack.back().OpenDenied;
+}
+
 void ScanTree::StartEnumSubdir()
 {
 	if (!strFindPath.empty() && strFindPath.back() != LGOOD_SLASH)
@@ -142,11 +149,18 @@ void ScanTree::StartEnumSubdir()
 		WinPortFindFlags|= FIND_FILE_FLAG_NO_DEVICES;
 	if (Flags.Check(FSCANTREE_CASE_INSENSITIVE))
 		WinPortFindFlags|= FIND_FILE_FLAG_CASE_INSENSITIVE;
+	if (Flags.Check(FSCANTREE_ALLOW_UNORDERED))
+		WinPortFindFlags|= FIND_FILE_FLAG_ALLOW_UNORDERED;
+	if (Flags.Check(FSCANTREE_REGULAR_NAMES))
+		WinPortFindFlags|= FIND_FILE_FLAG_REGULAR_NAMES;
+	if (Flags.Check(FSCANTREE_STOP_ON_ERROR))
+		WinPortFindFlags|= FIND_FILE_FLAG_EMPTY_AS_EOF;
 
 	strFindPath+= L'*';		// append temporary asterisk
 
 	ScanDirStack.back().Enumer.reset(
 			new FindFile(strFindPath.c_str(), Flags.Check(FSCANTREE_SCANSYMLINK), WinPortFindFlags));
+	ScanDirStack.back().OpenDenied = ScanDirStack.back().Enumer->AccessDenied();
 
 	strFindPath.pop_back();		// strip asterisk
 }
@@ -164,12 +178,17 @@ void ScanTree::LeaveSubdir()
 		fprintf(stderr, "ScanTree::LeaveSubdir() invoked on empty stack!\n");
 }
 
-bool ScanTree::ScanDir::GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst)
+bool ScanTree::ScanDir::GetNext(FAR_FIND_DATA_EX *fdata, bool FilesFirst, bool StopOnError)
 {
 	if (Enumer)
 		for (;;) {
 			if (!Enumer->Get(*fdata)) {
+				const int error = errno;
 				Enumer.reset();
+				if (StopOnError && error && error != ERROR_NO_MORE_FILES) {
+					Error = error;
+					return false;
+				}
 				break;
 			}
 			if (!FilesFirst || (fdata->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
@@ -192,10 +211,30 @@ bool ScanTree::GetNextName(FAR_FIND_DATA_EX *fdata, FARString &strFullName, cons
 	Flags.Clear(FSCANTREE_SECONDDIRNAME);
 
 	for (;;) {
-		if (ScanDirStack.empty())
+		if (ScanDirStack.empty() || EnumerationError)
 			return false;
 
-		if (!ScanDirStack.back().GetNext(fdata, Flags.Check(FSCANTREE_FILESFIRST))) {
+		// The caller may have just restored search/read permission. Never
+		// restart a stream that has already returned entries.
+		if (Flags.Check(FSCANTREE_RETRY_CHILD_ACCESS) && ChildOpenDenied()) {
+			struct stat current{};
+			if (sdc_stat(Wide2MB(strFindPath.c_str()).c_str(), &current)) {
+				EnumerationError = errno;
+				return false;
+			}
+			if (uint64_t(current.st_dev) != ScanDirStack.back().UnixDevice
+					|| uint64_t(current.st_ino) != ScanDirStack.back().UnixNode) {
+				EnumerationError = ESTALE;
+				return false;
+			}
+			StartEnumSubdir();
+		}
+
+		if (!ScanDirStack.back().GetNext(fdata, Flags.Check(FSCANTREE_FILESFIRST),
+				Flags.Check(FSCANTREE_STOP_ON_ERROR))) {
+			EnumerationError = ScanDirStack.back().Error;
+			if (EnumerationError)
+				return false;
 			if (!Flags.Check(FSCANTREE_RETUPDIR) || ScanDirStack.size() == 1) {
 				LeaveSubdir();
 				continue;

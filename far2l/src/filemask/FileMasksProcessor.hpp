@@ -72,6 +72,7 @@ class SingleFileMask : public BaseFileMask
 
 	private:
 		FARString Mask;
+		size_t LiteralSuffixLength = 0;
 };
 
 class RegexMask : public BaseFileMask

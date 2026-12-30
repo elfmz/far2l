@@ -23,6 +23,8 @@
 #include <utimens_compat.h>
 #include "sudo_private.h"
 #include "sudo.h"
+#include "sudo_client_api.hpp"
+#include "NativeFileOperations.hpp"
 
 #if !defined(__APPLE__) and !defined(__FreeBSD__) && !defined(__NetBSD__) && !defined(__OpenBSD__) && !defined(__DragonFly__) && !defined(__CYGWIN__) && !defined(__HAIKU__)
 # include <sys/ioctl.h>
@@ -405,6 +407,13 @@ extern "C" __attribute__ ((visibility("default"))) DIR *sdc_opendir(const char *
 	return dir;
 }
 
+#ifdef WINPORT_HAVE_DIRFD_FSTATAT
+int LocalDirFd(DIR *dir)
+{
+	return s_c2s_dir.Lookup(dir) ? -1 : dirfd(dir);
+}
+#endif
+
 extern "C" __attribute__ ((visibility("default"))) int sdc_closedir(DIR *dir)
 {
 	void *remote_dir = s_c2s_dir.Deregister(dir);
@@ -439,10 +448,13 @@ extern "C" __attribute__ ((visibility("default"))) struct dirent *sdc_readdir(DI
 		if (err==0) {
 			ct.RecvPOD(sudo_client_dirent);
 			return &sudo_client_dirent;
-		} else
-			errno = err;
+		} else {
+			// The protocol reserves zero for a record and -1 for clean EOF.
+			errno = err == -1 ? 0 : err;
+		}
 	} catch(std::exception &e) {
 		fprintf(stderr, "sudo_client: readdir(%p -> %p) - error %s\n", dir, remote_dir, e.what());
+		errno = EIO;
 	}
 	return nullptr;
 }
@@ -653,6 +665,13 @@ extern "C" __attribute__ ((visibility("default"))) int sdc_rename(const char *pa
 	return common_two_paths(SUDO_CMD_RENAME, &rename, path1, path2, true);
 }
 
+extern "C" int sdc_rename_noreplace(const char *source, const char *destination)
+{
+	ClientReconstructCurDir from(source);
+	ClientReconstructCurDir to(destination);
+	return common_two_paths(SUDO_CMD_RENAME_NOREPLACE, &RenameNoReplace, source, destination, true);
+}
+
 extern "C" __attribute__ ((visibility("default"))) int sdc_symlink(const char *path1, const char *path2)
 {
 	ClientReconstructCurDir crcd(path2);
@@ -664,6 +683,35 @@ extern "C" __attribute__ ((visibility("default"))) int sdc_link(const char *path
 	ClientReconstructCurDir crcd(path2);
 	return common_two_paths(SUDO_CMD_LINK, &link, path1, path2, true);
 }
+
+#if defined(__APPLE__) || defined(__linux__)
+extern "C" __attribute__ ((visibility("default"))) int sdc_replace_hardlink(
+	const char *source, const char *destination, const struct stat *approved)
+{
+	ClientReconstructCurDir crcd(destination);
+	const int result = ReplaceHardLinkNative(source, destination, *approved);
+	if (result >= 0 || !IsAccessDeniedErrno() || !TouchClientConnection(true))
+		return result;
+	int remote = -1;
+	try {
+		ClientTransaction ct(SUDO_CMD_REPLACE_HARDLINK);
+		ct.SendStr(source);
+		ct.SendStr(destination);
+		ct.SendPOD(approved->st_dev);
+		ct.SendPOD(approved->st_ino);
+		ct.SendPOD(approved->st_mode);
+		remote = ct.RecvInt();
+		if (remote != 0)
+			ct.RecvErrno();
+		return remote;
+	} catch (const std::exception &error) {
+		fprintf(stderr, "sudo_client: hardlink replacement: %s\n", error.what());
+	}
+	// Once confirmed, publication survives a lost mode-restoration diagnostic.
+	errno = EIO;
+	return remote == 1 ? 1 : -1;
+}
+#endif
 
 extern "C" __attribute__ ((visibility("default"))) char *sdc_realpath(const char *path, char *resolved_path)
 {

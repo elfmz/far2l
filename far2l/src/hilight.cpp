@@ -497,7 +497,7 @@ static void CorrectHighlightContrast(HighlightDataColor *highlight,
 	for (int type = HIGHLIGHTCOLORTYPE_FILE; type <= HIGHLIGHTCOLORTYPE_MARKSTR; ++type) {
 		for (int state = HIGHLIGHTCOLOR_NORMAL; state <= HIGHLIGHTCOLOR_SELECTEDUNDERCURSOR; ++state) {
 			uint64_t &color = highlight->Color[type][state];
-			const auto [it, inserted] = corrected_colors.emplace(color, color);
+			const auto [it, inserted] = corrected_colors.try_emplace(color, color);
 			if (inserted)
 				it->second = CorrectHighlightColorContrast(color);
 			color = it->second;
@@ -518,6 +518,8 @@ void HighlightFiles::UpdateCurrentTime()
 }
 
 ////
+
+static bool operator==(const HighlightDataColor &lhs, const HighlightDataColor &rhs);
 
 class HighlightFilesChunk : protected Threaded
 {
@@ -549,45 +551,47 @@ public:
 	void *DoNow()
 	{
 		std::unordered_map<uint64_t, uint64_t> corrected_colors;
-		for (size_t FCnt = 0; FCnt < _FileCount; ++FCnt) {
-		    if (!_FileItem[FCnt])   // проверка на null
-		        continue;
+		HighlightDataColor starting_colors = DefaultStartingColors;
+		ApplyStartColors(&starting_colors);
+		HighlightDataColor last_style{};
+		const HighlightDataColor *last_colors = nullptr;
 
-		    FileListItem &fli = *_FileItem[FCnt];
-		    HighlightDataColor Colors = DefaultStartingColors;
-		    ApplyStartColors(&Colors);
+		for (size_t i = 0; i < _FileCount; ++i) {
+			if (!_FileItem[i])
+				continue;
 
-		    for (size_t i = 0; i < _HiData.getCount(); i++) {
-		        const FileFilterParams *CurHiData = _HiData.getConstItem(i);
-		        if (!CurHiData)      // проверка на null
-		            continue;
+			FileListItem &item = *_FileItem[i];
+			HighlightDataColor colors = starting_colors;
+			for (size_t j = 0; j < _HiData.getCount(); ++j) {
+				const auto *rule = _HiData.getConstItem(j);
+				if (!rule || (rule->GetFlags(FFFT_CUSTOM) & FFF_DISABLED)
+						|| (_UseAttrHighlighting && rule->GetMask(nullptr)))
+					continue;
 
-		        if (CurHiData->GetFlags(FFFT_CUSTOM) & FFF_DISABLED)
-		            continue;
+				if (rule->FileInFilter(item, _CurrentTime)) {
+					HighlightDataColor rule_colors;
+					rule->GetColors(&rule_colors);
+					ApplyColors(&colors, &rule_colors);
 
-		        if (_UseAttrHighlighting && CurHiData->GetMask(nullptr))
-		            continue;
+					if (!rule->GetContinueProcessing())
+						break;
+				}
+			}
 
-		        if (CurHiData->FileInFilter(fli, _CurrentTime)) {
-		            HighlightDataColor TempColors;
-		            CurHiData->GetColors(&TempColors);
-		            ApplyColors(&Colors, &TempColors);
+			// Evaluate every item's rules, then reuse the correction, mark width
+			// and pooled colors when adjacent items compose the same style.
+			if (!last_colors || !(colors == last_style)) {
+				last_style = colors;
+				CorrectHighlightContrast(&colors, corrected_colors);
+				last_colors = PooledHighlightDataColor(colors);
 
-		            if (!CurHiData->GetContinueProcessing())
-		                break;
-		        }
-		    }
-
-		    CorrectHighlightContrast(&Colors, corrected_colors);
-
-		    if (Colors.MarkLen) {
-		        size_t ncells = StrCellsCount(Colors.Mark, Colors.MarkLen);
-
-		        if (ncells > _MarkLM && ncells <= Opt.MaxFilenameIndentation)
-		            _MarkLM = ncells;
-		    }
-
-		    fli.ColorsPtr = PooledHighlightDataColor(Colors);
+				if (colors.MarkLen) {
+					const size_t cells = StrCellsCount(colors.Mark, colors.MarkLen);
+					if (cells > _MarkLM && cells <= Opt.MaxFilenameIndentation)
+						_MarkLM = cells;
+				}
+			}
+			item.ColorsPtr = last_colors;
 		}
 
 		return (void *)_MarkLM;

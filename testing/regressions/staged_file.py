@@ -14,6 +14,22 @@ static std::string readText(const std::string &name)
     return {std::istreambuf_iterator<char>(input), {}};
 }
 
+static std::filesystem::path staging;
+static bool exchanged, failRestore;
+static int relocateAfterExchange(int dir, const char *from, const char *to, bool exchange)
+{
+    if (!exchange && exchanged && failRestore) {
+        errno = EIO;
+        return -1;
+    }
+    int rc = StageRename(dir, from, to, exchange);
+    if (rc == 0 && exchange) {
+        exchanged = true;
+        std::filesystem::rename(staging, "moved-stage");
+    }
+    return rc;
+}
+
 static int checks;
 static int swapAfterCheck(const char *path, struct stat *info)
 {
@@ -104,6 +120,38 @@ int main()
         assert(!stage.Publish());
     }
     assert(checks >= 3 && readText("target") == "other writer");
+    // A rename of the staging directory must not break exchange or rollback.
+    enum { NORMAL, CONFLICT, RESTORE_ERROR };
+    for (auto scenario : {NORMAL, CONFLICT, RESTORE_ERROR}) {
+        const bool conflict = scenario != NORMAL;
+        failRestore = scenario == RESTORE_ERROR;
+        std::ofstream("target") << "approved";
+        std::ofstream("other") << "concurrent";
+        assert(lstat("target", &target) == 0);
+        checks = 0;
+        exchanged = false;
+        StageIO move;
+        move.rename_with_flags = relocateAfterExchange;
+        if (conflict)
+            move.stat_entry = swapAfterCheck;
+        {
+            StagedFile stage("target", ApprovedDestination::Version(target), {}, move);
+            assert(stage);
+            staging = fs::path(stage.Path()).parent_path();
+            std::ofstream(stage.Path()) << "updated";
+            const bool ok = stage.Publish();
+            if (exchanged)
+                assert(ok == !conflict);
+        }
+        if (exchanged && failRestore) {
+            assert(readText("moved-stage/item") == "concurrent");
+            assert(readText("moved-stage/candidate") == "updated");
+        } else if (exchanged) {
+            assert(readText("target") == (conflict ? "concurrent" : "updated"));
+            assert(fs::is_empty("moved-stage"));
+            fs::remove("moved-stage");
+        }
+    }
     for (const auto &entry : fs::directory_iterator("."))
         assert(entry.path().filename().string().find(".far2l-stage-") != 0);
 }

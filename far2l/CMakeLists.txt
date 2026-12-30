@@ -184,6 +184,8 @@ src/mix/GitTools.cpp
 src/mix/GitIgnore.cpp
 src/mix/WideCharToMultiByteBuffer.cpp
 src/shoco/shoco.c
+
+src/powerline.cpp
 )
 
 # Option to disable building macro subsystem completely

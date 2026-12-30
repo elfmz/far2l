@@ -57,8 +57,40 @@ static std::string GetRegistrySubroot(const char *sub)
 // the exclusive lock to reclaim interrupted writes and remove the workspace.
 class RegistryKeyLock
 {
+	static constexpr char WORK_PREFIX[] = ".far2l-registry-work-";
 	int _fd = -1;
 	std::string _work;
+
+	DIR *OpenListing(const char *name) const
+	{
+		const int fd = openat(_fd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+		if (fd == -1)
+			return nullptr;
+		DIR *listing = fdopendir(fd);
+		if (!listing)
+			close(fd);
+		return listing;
+	}
+
+	void RemoveEmptyForeignWorkspaces() const
+	{
+		DIR *listing = OpenListing(".");
+		if (!listing)
+			return;
+		while (const auto *entry = readdir(listing)) {
+			const char *name = entry->d_name;
+			if (strncmp(name, WORK_PREFIX, sizeof(WORK_PREFIX) - 1))
+				continue;
+			struct stat dir{};
+			// Never enter another user's workspace. AT_REMOVEDIR requires it to be empty.
+			if (!fstatat(_fd, name, &dir, AT_SYMLINK_NOFOLLOW) && S_ISDIR(dir.st_mode)
+					&& !(dir.st_mode & 0077) && dir.st_uid != geteuid()
+					&& name == WORK_PREFIX + std::to_string(dir.st_uid))
+				unlinkat(_fd, name, AT_REMOVEDIR);
+		}
+		closedir(listing);
+	}
+
 public:
 	RegistryKeyLock() = default;
 	RegistryKeyLock(const RegistryKeyLock &) = delete;
@@ -81,7 +113,7 @@ public:
 	// belonging to another application in this key must be left alone.
 	bool WorkDirectory(bool create)
 	{
-		std::string name = ".far2l-registry-work-" + std::to_string(geteuid());
+		std::string name = WORK_PREFIX + std::to_string(geteuid());
 		if (create && mkdirat(_fd, name.c_str(), 0700) && errno != EEXIST)
 			return false;
 		struct stat dir{};
@@ -96,16 +128,13 @@ public:
 
 	void RemoveAbandonedWrites()
 	{
+		RemoveEmptyForeignWorkspaces();
 		if (!WorkDirectory(false))
 			return;
-		int scan = openat(_fd, _work.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-		if (scan == -1)
+		DIR *listing = OpenListing(_work.c_str());
+		if (!listing)
 			return;
-		DIR *listing = fdopendir(scan);
-		if (!listing) {
-			close(scan);
-			return;
-		}
+		const int scan = dirfd(listing);
 		while (const auto *entry = readdir(listing)) {
 			const char *name = entry->d_name;
 			constexpr char prefix[] = ".far2l-stage-";

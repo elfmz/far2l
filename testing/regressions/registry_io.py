@@ -121,11 +121,14 @@ static int registryFstatAt(int fd,const char *name,struct stat *st,int flags){
     if(!rc && foreign && !strcmp(name,"item")) st->st_uid=otherOwner();
     return rc;
 }
+static uid_t registryUid=geteuid();
+#define geteuid() registryUid
 #define close closeKey
 #define fstatat registryFstatAt
 ''' + lock + r'''
 #undef fstatat
 #undef close
+#undef geteuid
 '''
 end=r'''
 int main(int argc,char **argv){
@@ -178,12 +181,42 @@ check('Registry write and error handling',part+src+end)
 
 lookup = section(reg, 'static std::string LookupIndexedRegItem(', 'void RegEscape(')
 delete = section(reg, 'LONG WINPORT(RegDeleteKey)(', 'LONG WINPORT(RegDeleteValue)(')
-check('Concurrent registry saves and recovery after interruption', part+r'''
+key_ops = part+r'''
 #define WINPORT_REG_DIV_KEY "/k-"
 std::string HKDir(HKEY h){return ((WinPortHandleReg*)h)->dir;}
 void AppendAndRectifyPath(std::string &,const char*, LPCWSTR){abort();}
 int RemoveRegistryFile(const char *p){return unlink(p);}
-''' + lookup + delete + src.replace('os.close();', 'os.close(); if(stopAfterWrite) { if(separateTemp) raise(SIGSTOP); _exit(70); }') + r'''
+''' + lookup + delete
+check('Shared key deletion reclaims only empty workspaces of other users', key_ops+src+r'''
+int main(){
+    namespace fs=std::filesystem;
+    registry="REG";
+    externalOnly=true;
+    WinPortHandleReg key{"REG/key"};
+    assert(!mkdir("REG",0770) && !mkdir("REG/key",0770));
+    DWORD value=42;
+    assert(WINPORT(RegSetValueEx)((HKEY)&key,L"setting",0,REG_DWORD,
+        (const BYTE*)&value,sizeof(value))==ERROR_SUCCESS);
+    const std::string prefix=key.dir+"/.far2l-registry-work-";
+    const auto work=prefix+std::to_string(geteuid());
+    assert(fs::is_empty(work));
+    registryUid=otherOwner();
+    auto removeKey=[&](){return WINPORT(RegDeleteKey)((HKEY)&key,nullptr);};
+    assert(removeKey()==ERROR_SUCCESS && !fs::exists(key.dir));
+
+    // Never enter another user's workspace or remove lookalikes.
+    const auto stage=work+"/.far2l-stage-ABC123";
+    const auto mismatch=prefix+std::to_string(geteuid()+2);
+    const auto similar=work+"-backup";
+    assert(!mkdir("REG/key",0770) && !mkdir(work.c_str(),0700) && !mkdir(stage.c_str(),0700));
+    std::ofstream(stage+"/item")<<"pending";
+    assert(!mkdir(mismatch.c_str(),0700) && !mkdir(similar.c_str(),0700));
+    assert(removeKey()==ERROR_DIR_NOT_EMPTY);
+    assert(fs::exists(stage+"/item") && fs::is_directory(mismatch) && fs::is_directory(similar));
+}
+''')
+check('Concurrent registry saves and recovery after interruption', key_ops +
+      src.replace('os.close();', 'os.close(); if(stopAfterWrite) { if(separateTemp) raise(SIGSTOP); _exit(70); }') + r'''
 int main(){
     assert(!mkdir("scratch",0700));
     enum { NORMAL, FALLBACK, TRANSFERRED };

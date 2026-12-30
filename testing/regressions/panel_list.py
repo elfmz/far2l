@@ -22,6 +22,14 @@ check('Panel list streaming, encoding, write failure and publication', r'''
 
 static int published, requests, writes, failOn;
 static bool noDir, noLink, noExchange, noRename, lostCandidate;
+static int directorySyncs, failDirectorySync;
+static int syncOutput(int fd) {
+    struct stat s{};
+    assert(!fstat(fd,&s));
+    if(S_ISDIR(s.st_mode) && ++directorySyncs==failDirectorySync){errno=EIO;return -1;}
+    return fsync(fd);
+}
+#define fsync syncOutput
 static unsigned mask;
 static bool foreignDir;
 static int dirStat(int fd,struct stat *st) {
@@ -99,6 +107,7 @@ static int makeLink(int from,const char *item,int to,const char *name,int flags)
 #define linkat makeLink
 #define openat createAt
 #include "WinPort/src/sudo/PublishList.h"
+#undef fsync
 #undef fstat
 #undef fstatfs
 #undef openat
@@ -227,7 +236,7 @@ int main(int argc,char **argv){
     assert(stat(target.c_str(),&s)==0 && (s.st_mode&0777)==0640);
     assert(content()=="\xEF\xBB\xBFone\ntwo\n");
     assert(!WriteListFile(root,entries,2));
-    assert(published==1);
+    assert(published==1 && directorySyncs==2);
     directory=root;
     const auto old=content();
     entries[1].FindData.lpwszFileName=L"update";
@@ -267,8 +276,22 @@ int main(int argc,char **argv){
     assert(!WriteListFile(target,entries,2) && !moveStage && content()==old);
     assert(std::filesystem::is_empty(root+"/moved"));
     assert(rmdir((root+"/moved").c_str())==0);
-    assert(WriteListFile(root+"/new",entries,2));
+    directorySyncs=0;
+    assert(WriteListFile(root+"/new",entries,2) && directorySyncs==2);
     assert(unlink((root+"/new").c_str())==0);
+    directorySyncs=0;
+    failDirectorySync=1;
+    int previousRequests=requests;
+    assert(!WriteListFile(target,entries,2) && errno==EIO && requests==previousRequests);
+    assert(content().find("update")!=std::string::npos);
+    const auto recovery=root+"/.far2l-stage-fixture";
+    const auto saved=recovery+(std::filesystem::exists(recovery+"/item")?"/item":"/previous");
+    std::ifstream prior(saved);
+    assert(std::string(std::istreambuf_iterator<char>(prior),{})==old);
+    prior.close();
+    assert(!unlink(saved.c_str()) && !rmdir(recovery.c_str()));
+    std::ofstream(target)<<old;
+    failDirectorySync=0;
     noLink=noRename=true;
     assert(!WriteListFile(target,entries,2) && content()==old);
     writes=0;failOn=2;

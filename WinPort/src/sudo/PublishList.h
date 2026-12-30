@@ -167,6 +167,30 @@ class Stage
 		return false;
 	}
 
+	static bool SyncDirectory(int fd)
+	{
+		int rc;
+		do {
+			rc = fsync(fd);
+		} while (rc && errno == EINTR);
+		return !rc || errno == EINVAL || errno == ENOTSUP;
+	}
+
+	bool Published(bool displaced)
+	{
+		// O_PATH and O_SEARCH permit publication but not necessarily fsync.
+		// The new name is visible already. Never retry this as a sudo write.
+		FDScope parent(openat(_parent, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+		const bool parent_synced = parent.Valid() ? SyncDirectory(parent)
+				: (errno == EACCES || errno == EPERM);
+		if (SyncDirectory(_dir) && parent_synced)
+			return true;
+		_keep = displaced;
+		fprintf(stderr, "far2l: list published but directory sync failed\n");
+		errno = EIO;
+		return false;
+	}
+
 	// Only a previously absent destination may use the exclusive-copy fallback.
 	bool CreateExclusive(int source, off_t size, const char *name)
 	{
@@ -273,17 +297,17 @@ public:
 			return false;
 		if (!previous) {
 			if (Install(_dir, "item", _parent, name))
-				return true;
+				return Published(false);
 			if (!Unsupported() && errno != EPERM)
 				return false;
-			return CreateExclusive(source, input.st_size, name);
+			return CreateExclusive(source, input.st_size, name) && Published(false);
 		}
 		if (!Matches(_parent, name, *previous))
 			return false;
 
 		if (Rename(_dir, "item", _parent, name, true) == 0) {
 			if (Matches(_dir, "item", *previous, true))
-				return true;
+				return Published(true);
 			_keep = true;
 			if (renameat(_parent, name, _dir, "candidate") == 0) {
 				if (!Matches(_dir, "candidate", written, true))
@@ -307,6 +331,8 @@ public:
 		if (!Matches(_parent, name, *previous) || renameat(_parent, name, _dir, "previous"))
 			return false;
 		if (Matches(_dir, "previous", *previous, true) && Install(_dir, "item", _parent, name)) {
+			if (!Published(true))
+				return false;
 			unlinkat(_dir, "previous", 0);
 			return true;
 		}

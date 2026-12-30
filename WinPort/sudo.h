@@ -31,6 +31,9 @@ extern "C" {
 	int sudo_main_askpass();
 	int sudo_main_dispatcher(int argc, char *argv[]);
 
+	__attribute__ ((visibility("default"))) int sdc_publish_list(int parent, const char *name,
+			int source, const struct stat *previous);
+
 	int sudo_client_execute(const char *cmd, bool modify, bool no_wait);
 	__attribute__ ((visibility("default"))) int sudo_client_is_required_for(const char *pathname, bool modify);
 	__attribute__ ((visibility("default"))) void sudo_client_drop();
@@ -54,7 +57,6 @@ extern "C" {
 	__attribute__ ((visibility("default"))) int sdc_fstat(int fd, struct stat *buf);
 	__attribute__ ((visibility("default"))) int sdc_ftruncate(int fd, off_t length);
 	__attribute__ ((visibility("default"))) int sdc_fchmod(int fd, mode_t mode);
-	__attribute__ ((visibility("default"))) int sdc_copy_access_acl(int source, int destination);
 	__attribute__ ((visibility("default"))) int sdc_closedir(DIR *dir);
 	__attribute__ ((visibility("default"))) DIR *sdc_opendir(const char *name);
 	__attribute__ ((visibility("default"))) struct dirent *sdc_readdir(DIR *dir);

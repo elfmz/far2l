@@ -43,7 +43,6 @@ set(SOURCES
     src/ThreadedWorkQueue.cpp
     src/SharedResource.cpp
     src/KeyFileHelper.cpp
-    src/StagedFile.cpp
     src/utils.cpp
     src/InstallPath.cpp
     src/StrPrintf.cpp

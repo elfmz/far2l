@@ -11,6 +11,7 @@ namespace Sudo
 
 	enum SudoCommand
 	{
+		SUDO_CMD_PUBLISH_LIST = 257, // preserve existing command numbers
 		SUDO_CMD_INVALID = 0,
 		SUDO_CMD_PING = 1,
 		SUDO_CMD_EXECUTE,
@@ -42,8 +43,7 @@ namespace Sudo
 		SUDO_CMD_FCHMOD,
 		SUDO_CMD_MKFIFO,
 		SUDO_CMD_MKNOD,
-		SUDO_CMD_LUTIMES,
-		SUDO_CMD_COPY_ACCESS_ACL
+		SUDO_CMD_LUTIMES
 	};
 
 	class BaseTransaction

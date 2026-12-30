@@ -276,10 +276,17 @@ public:
 
         if (pFunc && PyCallable_Check(pFunc)) {
             PyObject *pArgs = PyTuple_New(n);
-
+            if (!pArgs) {
+                Py_DECREF(pFunc);
+                return NULL;
+            }
             for (int i = 0; i < n; ++i) {
                 PyObject *pValue = PyLong_FromLong((long int)va_arg(args, void *));
-                PyTuple_SetItem(pArgs, i, pValue);
+                if (!pValue || PyTuple_SetItem(pArgs, i, pValue) < 0) {
+                    Py_DECREF(pArgs);
+                    Py_DECREF(pFunc);
+                    return NULL;
+                }
             }
 
             pyresult = PyObject_CallObject(pFunc, pArgs);
@@ -309,7 +316,7 @@ public:
             PyErr_Print();
             PYTHON_LOG("Failed to call \"%s\"\n", func);
         }
-        Py_DECREF(pyresult);
+        Py_XDECREF(pyresult);
 
         // Release the GIL. No Python API allowed beyond this point.
         PyGILState_Release(gstate);
@@ -339,7 +346,7 @@ public:
             PYTHON_LOG("Failed to call \"%s\"\n", func);
             result = defresult;
         }
-        Py_DECREF(pyresult);
+        Py_XDECREF(pyresult);
 
         // Release the GIL. No Python API allowed beyond this point.
         PyGILState_Release(gstate);
@@ -370,7 +377,7 @@ public:
             PYTHON_LOG("Failed to call \"%s\"\n", func);
             result = defresult;
         }
-        Py_DECREF(pyresult);
+        Py_XDECREF(pyresult);
 
         // Release the GIL. No Python API allowed beyond this point.
         PyGILState_Release(gstate);

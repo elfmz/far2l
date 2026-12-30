@@ -120,7 +120,18 @@ int main()
         assert(!stage.Publish());
     }
     assert(checks >= 3 && readText("target") == "other writer");
+    for (const auto &entry : fs::directory_iterator("."))
+        assert(entry.path().filename().string().find(".far2l-stage-") != 0);
+
     // A rename of the staging directory must not break exchange or rollback.
+    std::ofstream("probe-a") << "a";
+    std::ofstream("probe-b") << "b";
+    if (StageRename(AT_FDCWD, "probe-a", "probe-b", true) != 0) {
+        assert(errno == ENOSYS || errno == ENOTSUP || errno == EINVAL);
+        fprintf(stderr, "SKIP: exchange not supported on this filesystem\n");
+        return 0;
+    }
+    assert(readText("probe-a") == "b" && readText("probe-b") == "a");
     enum { NORMAL, CONFLICT, RESTORE_ERROR };
     for (auto scenario : {NORMAL, CONFLICT, RESTORE_ERROR}) {
         const bool conflict = scenario != NORMAL;
@@ -140,13 +151,12 @@ int main()
             staging = fs::path(stage.Path()).parent_path();
             std::ofstream(stage.Path()) << "updated";
             const bool ok = stage.Publish();
-            if (exchanged)
-                assert(ok == !conflict);
+            assert(exchanged && ok == !conflict);
         }
-        if (exchanged && failRestore) {
+        if (failRestore) {
             assert(readText("moved-stage/item") == "concurrent");
             assert(readText("moved-stage/candidate") == "updated");
-        } else if (exchanged) {
+        } else {
             assert(readText("target") == (conflict ? "concurrent" : "updated"));
             assert(fs::is_empty("moved-stage"));
             fs::remove("moved-stage");

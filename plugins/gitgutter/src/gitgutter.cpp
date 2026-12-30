@@ -1010,11 +1010,13 @@ struct FileWithEditorContent
 	}
 };
 
-static bool RunEditorDiff(EditorInfo &ei, EditorState &st, std::string &out, std::string &effective_baseline)
+enum class BufferDiff { Ready, Unavailable, WriteFailed };
+
+static BufferDiff TryRunEditorBufferDiff(EditorInfo &ei, EditorState &st, std::string &out, std::string &effective_baseline)
 {
 	FileWithEditorContent content_file(ei, st);
 	if (content_file.path.empty()) {
-		return false;
+		return BufferDiff::WriteFailed;
 	}
 	std::string base_path;
 	std::string base_temp;
@@ -1033,13 +1035,7 @@ static bool RunEditorDiff(EditorInfo &ei, EditorState &st, std::string &out, std
 				unlink(st.temp_path.c_str());
 				st.temp_path.clear();
 			}
-			if (available)
-				return false; // Retry a failed temporary write on the next tick.
-			// An unborn HEAD has no fallback diff. Wait for the repository
-			// watcher or an editor change instead of running Git every tick.
-			if (!RunDiffCommand(st.repo_root, st.file, out, effective_baseline))
-				out.clear();
-			return true;
+			return available ? BufferDiff::WriteFailed : BufferDiff::Unavailable;
 		}
 		base_path = base_temp;
 	}
@@ -1055,7 +1051,7 @@ static bool RunEditorDiff(EditorInfo &ei, EditorState &st, std::string &out, std
 	if (!base_temp.empty()) {
 		unlink(base_temp.c_str());
 	}
-	return true;
+	return BufferDiff::Ready;
 }
 
 static void ApplyMarksToEditor(const EditorState &st)
@@ -1125,9 +1121,14 @@ static void UpdateEditorState(EditorState &st)
 	std::string out;
 	std::string effective_baseline = g_settings.baseline;
 
-	if (!RunEditorDiff(ei, st, out, effective_baseline)) {
+	const auto result = TryRunEditorBufferDiff(ei, st, out, effective_baseline);
+	if (result == BufferDiff::WriteFailed) {
+		// Comparing the saved file would discard marks for unsaved edits.
 		st.dirty = true;
 		return;
+	}
+	if (result == BufferDiff::Unavailable) {
+		RunDiffCommand(st.repo_root, st.file, out, effective_baseline);
 	}
 
 	st.baseline_label.clear();

@@ -223,6 +223,49 @@ class PythonClipboard(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.content)
         self.assertEqual(acl(), prior)
 
+    def test_portable_exclusive_copy(self):
+        publish = self.get.CopyFiles.__globals__['_publish_new']
+        with patch.object(sys, 'platform', 'freebsd14'), patch('os.link', side_effect=OSError(errno.ENOTSUP, 'links')):
+            publish(self.source, self.target)
+            self.assertEqual(self.target.read_bytes(), self.content)
+            with self.assertRaises(FileExistsError):
+                publish(self.source, self.target)
+            self.target.unlink()
+            with patch('os.fsync', side_effect=OSError(errno.EIO, 'failed sync')):
+                with self.assertRaises(OSError):
+                    publish(self.source, self.target)
+            self.assertFalse(self.target.exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'uses macOS access control lists')
+    def test_new_file_inherits_file_only_acl(self):
+        subprocess.run(['chmod', '+a', 'everyone deny execute,file_inherit,only_inherit', self.right], check=True)
+        self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), self.content)
+        acl = subprocess.check_output(['ls', '-le', self.target])
+        self.assertIn(b'everyone', acl)
+        self.assertIn(b'deny execute', acl)
+
+    def test_zero_reported_size(self):
+        real_stat = os.stat
+
+        def proc_stat(st):
+            return SimpleNamespace(**{key: (0 if key == 'st_size' else getattr(st, key))
+                                     for key in ('st_size', 'st_mode', 'st_dev', 'st_ino',
+                                                 'st_mtime_ns', 'st_ctime_ns')})
+
+        def stat_path(name, *args, **kwargs):
+            st = real_stat(name, *args, **kwargs)
+            return proc_stat(st) if os.fspath(name) == str(self.source) else st
+
+        real_fstat = os.fstat
+        def stat_fd(fd):
+            st = real_fstat(fd)
+            return proc_stat(st) if st.st_ino == real_stat(self.source).st_ino else st
+
+        with patch('os.stat', stat_path), patch('os.fstat', stat_fd):
+            self.get.OpenPlugin(0, 0)
+        self.assertEqual(self.target.read_bytes(), self.content)
+
     def test_metadata_failure_and_next_file(self):
         self.target.write_bytes(b'prior')
         later = self.left / 'later'

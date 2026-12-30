@@ -31,7 +31,10 @@ std::string ToPrefixedHex(uint64_t v,const char*){return std::to_string(v);}
 void MB2Wide(const char* ptr,size_t n,std::wstring &dst,bool){dst.assign(ptr,ptr+n);}
 void QuoteCmdArgIfNeed(std::string&) {}
 ''' + api[api.index('static IClipboardBackend'):]+r'''
-struct FSClipboardBackend { void *OnClipboardSetData(UINT,void*) {abort();} };
+struct FSClipboardBackend {
+    void *OnClipboardSetData(UINT,void*) {abort();}
+    void *OnClipboardGetData(UINT) {abort();}
+};
 static int sdl_status;
 int SDL_SetClipboardText(const char*) {return sdl_status;}
 void Wide2MB(const wchar_t* s,std::string& out,bool){out.assign(s,s+wcslen(s));}
@@ -71,17 +74,32 @@ struct TTYFar2lClipboardBackend {
     int opened=0;
     bool OnClipboardOpen(){++opened;return true;}
     void OnClipboardClose(){--opened;}
+    bool emptyText=false;
+    void *OnClipboardGetData(UINT);
+    void *InnerClipboardGetData(UINT format, uint32_t &length) {
+        if (format != CF_TEXT || !emptyText) return nullptr;
+        length=1;
+        return ClipboardAllocFromZeroTerminatedString("");
+    }
     void* OnClipboardSetData(UINT,void*);
 };
 void *TTYFar2lClipboardBackend::SetDataThread::ThreadProc(){abort();}
 ''' + section(tty+'.cpp','TTYFar2lClipboardBackend::SetDataThread::SetDataThread(',
-              'void TTYFar2lClipboardBackend::OnSetDataThreadComplete(') + r'''
+              'void TTYFar2lClipboardBackend::OnSetDataThreadComplete(') +
+      section(tty+'.cpp','void *TTYFar2lClipboardBackend::OnClipboardGetData(',
+              'void *TTYFar2lClipboardBackend::InnerClipboardGetData(') + r'''
 int main(){
     signal(SIGPIPE,SIG_IGN); // FarAppMain
     int errors=0;
     void* wide=ClipboardAllocFromZeroTerminatedString(L"abc");
     void* text=ClipboardAllocFromZeroTerminatedString("abc");
     TTYFar2lClipboardBackend remote;
+    assert(!remote.OnClipboardGetData(CF_UNICODETEXT));
+    remote.emptyText=true;
+    auto emptyWide=remote.OnClipboardGetData(CF_UNICODETEXT);
+    assert(emptyWide && WINPORT(ClipboardSize)(emptyWide)==sizeof(wchar_t));
+    assert(!*static_cast<wchar_t *>(emptyWide));
+    WINPORT(ClipboardFree)(emptyWide);
     if(remote.OnClipboardSetData(CF_UNICODETEXT,wide) || remote.opened || remote._set_data_thread) ++errors;
     SDL gui;
     for(int status:{-1,0}) {

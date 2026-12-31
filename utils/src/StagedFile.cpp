@@ -12,7 +12,12 @@
 #include <sys/xattr.h>
 #include <vector>
 #elif defined(__APPLE__)
-#include <copyfile.h>
+// Keep the Mach boolean macros out of callers that embed this implementation.
+#pragma push_macro("TRUE")
+#pragma push_macro("FALSE")
+#include <sys/acl.h>
+#pragma pop_macro("FALSE")
+#pragma pop_macro("TRUE")
 #elif defined(__FreeBSD__)
 #include <sys/acl.h>
 #endif
@@ -128,7 +133,26 @@ StagedFile::~StagedFile()
 int CopyAccessACL(int source, int destination)
 {
 #if defined(__APPLE__)
-	return fcopyfile(source, destination, nullptr, COPYFILE_ACL);
+	// fcopyfile can report success when the ACL write was denied. Preserve
+	// the error so WinPort can retry with the same descriptors via sudo.
+	acl_t acl = acl_get_fd(source);
+	if (!acl) {
+		if (errno != ENOENT)
+			return errno == ENOTSUP ? 0 : -1;
+		// The staged file may have inherited an ACL from its directory.
+		acl = acl_get_fd(destination);
+		if (!acl)
+			return errno == ENOENT || errno == ENOTSUP ? 0 : -1;
+		acl_free(acl);
+		acl = acl_init(0);
+		if (!acl)
+			return -1;
+	}
+	const int result = acl_set_fd(destination, acl);
+	const int error = errno;
+	acl_free(acl);
+	errno = error;
+	return result;
 #elif defined(__linux__)
 	const char *key = "system.posix_acl_access";
 	const auto size = fgetxattr(source, key, nullptr, 0);

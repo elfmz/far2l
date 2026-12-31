@@ -27,6 +27,7 @@
 #include "version.h"
 #include "hex_ctl.h" // For CP_UTF8
 #include <farkeys.h>
+#include <sudo.h>
 #include <algorithm> // for std::max
 #include <UtfConvert.hpp> // For UtfConverter
 
@@ -377,6 +378,8 @@ void editor::save_as()
 		return;
 
 	for (;;) {
+		// This non-modal dialog outlives the caller's sudo region. Retry starts a fresh one.
+		SudoClientRegion region;
 		ApprovedDestination approved;
 		if (file::file_exist(new_file_name, approved)) {
 			const wchar_t* msg[] = {

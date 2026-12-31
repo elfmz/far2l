@@ -6,6 +6,9 @@
 #include <stdexcept>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/acl.h>
+#endif
 #include <unistd.h>
 #include "file.h"
 
@@ -275,8 +278,38 @@ static void check_locked_directory()
 			"replaced restricted destination");
 }
 
+#ifdef __APPLE__
+static void check_access_acl()
+{
+	put("restricted", "old");
+	put("staged", "new");
+	acl_t acl = acl_from_text("!#acl 1\ngroup::everyone::deny:execute\n");
+	require(acl && !acl_set_file("restricted", ACL_TYPE_EXTENDED, acl), "set test ACL");
+	acl_free(acl);
+	const int source = open("restricted", O_RDONLY);
+	const int target = open("staged", O_RDWR);
+	require(source >= 0 && target >= 0, "open ACL fixtures");
+
+	// A refused ACL write must reach the sudo client, even though the file is open.
+	require(!fchflags(target, UF_IMMUTABLE), "protect staged file");
+	const int result = CopyAccessACL(source, target);
+	const int error = errno;
+	require(!fchflags(target, 0), "unprotect staged file");
+	require(result == -1 && (error == EPERM || error == EACCES), "ignored denied ACL write");
+	require(!CopyAccessACL(source, target), "copy ACL");
+	acl = acl_get_fd(target);
+	require(acl != nullptr, "lost ACL");
+	acl_free(acl);
+	close(target);
+	close(source);
+}
+#endif
+
 static void check_destination()
 {
+#ifdef __APPLE__
+	check_access_acl();
+#endif
 	const std::string source(132000, 'a');
 	put("source", source);
 	put("target", "previous");

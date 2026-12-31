@@ -226,6 +226,34 @@ static void check_shared()
 	fs::current_path("..");
 }
 
+static void check_empty_shared()
+{
+	fs::create_directory("shrink");
+	fs::current_path("shrink");
+	put("empty", "");
+	put("target", "original");
+	file f;
+	require(!f.open(L"empty"), "open empty shared source");
+	ApprovedDestination approval;
+	require(file::file_exist(L"target", approval), "approve shrink target");
+	approval.snapshot.st_uid = geteuid() ? 0 : 1;
+	StageIO io;
+	io.set_owner = deny_owner;
+	io.truncate_file = [](int fd, off_t size) {
+		require(!size && !ftruncate(fd, size), "truncate shared destination");
+		return link("target", "late-link");
+	};
+	require(f.save_as(L"target", {}, nullptr, nullptr, &approval, &io) == ESTALE,
+			"accepted new hard link after truncate");
+	require(contents("target").empty() && fs::equivalent("target", "late-link")
+			&& !wcscmp(f.name(), L"empty"), "unsafe restore after changed link count");
+	fs::path recovery;
+	for (const auto& entry : fs::directory_iterator("."))
+		if (entry.is_directory()) recovery = entry.path() / "previous";
+	require(!recovery.empty() && contents(recovery.c_str()) == "original", "lost backup after truncate");
+	fs::current_path("..");
+}
+
 static void check_locked_directory()
 {
 	if (!geteuid()) return;
@@ -343,6 +371,7 @@ static void check_destination()
 	require(!empty.open(L"empty") && !empty.save_as(L"new", {}, nullptr, nullptr)
 			&& contents("new").empty(), "save empty file");
 	check_shared();
+	check_empty_shared();
 	check_locked_directory();
 }
 

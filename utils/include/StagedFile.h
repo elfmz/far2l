@@ -28,6 +28,7 @@ struct StageIO
 	int (*set_owner)(const char *, uid_t, gid_t) = lchown;
 	int (*set_mode)(int, mode_t) = fchmod;
 	bool (*make_private_dir)(std::string &) = nullptr;
+	int (*truncate_file)(int, off_t) = ftruncate;
 };
 
 // Capture before prompting. An empty approval permits creation only.

@@ -42,6 +42,8 @@ struct WriteGuard
 	int prior;
 	vector<BYTE>& actual;
 	vector<BYTE>& expected;
+	const StageIO& io;
+	bool truncated = false;
 
 	bool check(int fd) const
 	{
@@ -87,7 +89,11 @@ struct WriteGuard
 			pos += n;
 		}
 		if (!check(fd)) return false;
-		return version.st_size == size || (!ftruncate(fd, size) && record(fd, size));
+		if (version.st_size == size) return true;
+		if (io.truncate_file(fd, size)) return false;
+		// Record the mutation even if validation fails before any data was written.
+		truncated = true;
+		return record(fd, size);
 	}
 };
 
@@ -416,14 +422,14 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		if (!writer.Valid()) return false;
 		off_t written = 0;
 		vector<BYTE> existing(block_size);
-		WriteGuard guard{target, backup, existing, staged_bytes};
+		WriteGuard guard{target, backup, existing, staged_bytes, io};
 		auto check_write = [&]() {
 			// A cancellation prompt can yield to another writer.
 			return proceed() && approved_files(guard.version);
 		};
-		const bool truncated = copy_bytes(staged, writer, completed.st_size, buffer, written, check_write, &guard)
+		const bool complete = copy_bytes(staged, writer, completed.st_size, buffer, written, check_write, &guard)
 				&& guard.resize(writer, completed.st_size);
-		int error = truncated && !fsync(writer) ? 0 : errno;
+		int error = complete && !fsync(writer) ? 0 : errno;
 		if (::close(writer.Detach()) && !error) error = errno;
 		struct stat named{}, final{};
 		if (!error && (!guard.check(fd) || fstat(fd, &final) || sdc_stat(requested_path.c_str(), &named)
@@ -432,6 +438,7 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 				|| !matches_write(fd, staged, backup, written, written, buffer, staged_bytes))) error = ESTALE;
 		if (error) {
 			off_t restored = 0;
+			const bool truncated = guard.truncated;
 			const off_t length = truncated ? written : std::max(written, target.st_size);
 			// Never rewrite an untouched tail on a cancelled or short save.
 			const off_t restore_size = truncated ? target.st_size : std::min(written, target.st_size);

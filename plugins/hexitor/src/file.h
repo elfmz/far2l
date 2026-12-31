@@ -81,7 +81,7 @@ public:
 	 * \return ERROR_SUCCESS, ERROR_CANCELLED, or a file error. On failure this file stays open.
 	 */
 	DWORD save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data,
-			const ApprovedDestination* confirmation = nullptr);
+			const ApprovedDestination* confirmation = nullptr, const StageIO* operations = nullptr);
 
 	/**
 	 * Check for file read only attribute

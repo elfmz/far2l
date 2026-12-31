@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <functional>
 #include <sys/stat.h>
 #include <cstdlib>
 #include <cstdio>
@@ -64,5 +65,7 @@ public:
 	explicit operator bool() const { return !_path.empty(); }
 	const std::string &Path() const { return _path; }
 	bool PublishedByCopy() const { return _copied; }
-	bool Publish(bool inherit_parent = false);
+	// A caller that can safely update the approved inode may handle a denied
+	// ownership change. The callback borrows the private staging directory fd.
+	bool Publish(bool inherit_parent = false, const std::function<bool(int)> &on_owner_denied = {});
 };

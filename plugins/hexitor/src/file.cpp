@@ -26,8 +26,59 @@
 #include <WinPortStageIO.h>
 #include <cstdlib>
 #include <memory>
+#include <sys/file.h>
 #include <unistd.h>
 #include <vector>
+
+namespace {
+
+// Only Hexitor opts in to overwriting an existing inode. A staged replacement
+// cannot retain a foreign owner without chown permission.
+bool copy_bytes(int input, int output, off_t size, vector<BYTE>& buffer, off_t& written,
+		const std::function<bool()>& proceed = {})
+{
+	while (written < size) {
+		if (proceed && !proceed()) return false;
+		const size_t count = std::min<off_t>(size - written, buffer.size());
+		const ssize_t n = pread(input, buffer.data(), count, written);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
+			if (!n) errno = EIO;
+			return false;
+		}
+		for (ssize_t pos = 0; pos < n;) {
+			const ssize_t done = pwrite(output, buffer.data() + pos, n - pos, written);
+			if (done < 0 && errno == EINTR) continue;
+			if (done <= 0) {
+				if (!done) errno = EIO;
+				return false;
+			}
+			pos += done;
+			written += done;
+		}
+	}
+	return true;
+}
+
+// Roll back only our own partial image: a prefix of the verified copy followed
+// by the untouched tail of the old file. A concurrent edit must survive.
+bool matches_write(int fd, int staged, int backup, off_t written, off_t size,
+		vector<BYTE>& buffer, vector<BYTE>& expected)
+{
+	struct stat start{}, end{};
+	if (fstat(fd, &start) || start.st_size != size || start.st_nlink != 1) return false;
+	for (off_t pos = 0; pos < size;) {
+		const bool prefix = pos < written;
+		const ssize_t count = std::min<off_t>((prefix ? written : size) - pos, buffer.size());
+		if (pread(fd, buffer.data(), count, pos) != count
+				|| pread(prefix ? staged : backup, expected.data(), count, pos) != count
+				|| std::memcmp(buffer.data(), expected.data(), count)) return false;
+		pos += count;
+	}
+	return !fstat(fd, &end) && SameFileVersion(start, end);
+}
+
+} // namespace
 
 file::file()
 :	_rw_mode(true),
@@ -145,7 +196,7 @@ DWORD file::save(const map<UINT64, BYTE>& upd_data)
 
 
 DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data, LPPROGRESS_ROUTINE progress_routine, LPVOID data,
-		const ApprovedDestination* confirmation)
+		const ApprovedDestination* confirmation, const StageIO* operations)
 {
 	assert(file_name && *file_name);
 	assert(_handle != INVALID_HANDLE_VALUE);
@@ -168,7 +219,7 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		destination = std::string(cwd.get()) + "/" + destination;
 	}
 	const std::string requested_path = destination;
-	const auto io = WinPortStageIO();
+	const auto io = operations ? *operations : WinPortStageIO();
 	ApprovedDestination approved;
 	if (!approved.CaptureRegularFile(destination, target, io))
 		return errno;
@@ -239,7 +290,96 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		std::unique_ptr<char, decltype(&free)> current_target(io.resolve(requested_path.c_str(), nullptr), &free);
 		if (!current_target || current_target.get() != destination) return ESTALE;
 	}
-	if (!stage.Publish()) return errno;
+	auto save_shared = [&](int directory) {
+		// In-place writes would also affect other hard links and can clear
+		// special mode bits. Leave those destinations untouched.
+		if (target.st_nlink != 1 || (target.st_mode & (S_ISUID | S_ISGID))) {
+			errno = EPERM;
+			return false;
+		}
+		file shared;
+		const DWORD rc = shared.open(file_name);
+		if (rc || !shared.writable()) {
+			errno = rc ? rc : EACCES;
+			return false;
+		}
+		const int fd = WINPORT(GetFileDescriptor)(shared._handle);
+		const int staged = WINPORT(GetFileDescriptor)(replacement._handle);
+		if (flock(fd, LOCK_EX | LOCK_NB)) return false;
+		struct Unlock {
+			int fd;
+			~Unlock() { ErrnoSaver saved; flock(fd, LOCK_UN); }
+		} unlock{fd};
+		auto approved_files = [&](const struct stat& last) {
+			struct stat opened{}, named{}, pending{}, input{};
+			if (fstat(fd, &opened) || sdc_stat(requested_path.c_str(), &named)
+					|| fstat(staged, &pending) || fstat(source_fd, &input)) return false;
+			// Applying the original ACL and mode can legitimately change ctime.
+			if (opened.st_nlink == 1 && SameFileVersion(last, opened) && SameFileVersion(opened, named)
+					&& SameFileVersion(source, input) && pending.st_dev == completed.st_dev
+					&& pending.st_ino == completed.st_ino && pending.st_size == completed.st_size
+					&& pending.st_mtim.tv_sec == completed.st_mtim.tv_sec
+					&& pending.st_mtim.tv_nsec == completed.st_mtim.tv_nsec) return true;
+			errno = ESTALE;
+			return false;
+		};
+		if (!approved_files(target)) return false;
+		FDScope backup(openat(directory, "previous", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600));
+		if (!backup.Valid()) return false;
+		struct Cleanup {
+			int directory;
+			bool keep = false;
+			~Cleanup() { ErrnoSaver saved; if (!keep) unlinkat(directory, "previous", 0); }
+		} cleanup{directory};
+		auto proceed = [&]() {
+			if (!progress_routine || progress_routine(total, total, total, total,
+					2, 0, nullptr, nullptr, data) != PROGRESS_CANCEL) return true;
+			errno = ECANCELED;
+			return false;
+		};
+		off_t saved = 0;
+		if (!copy_bytes(fd, backup, target.st_size, buffer, saved, proceed)
+				|| fsync(backup) || !approved_files(target)) return false;
+
+		// Keep the editor handle available for rollback, including a late
+		// error reported by close on the write descriptor.
+		FDScope writer(fcntl(fd, F_DUPFD_CLOEXEC, 0));
+		if (!writer.Valid()) return false;
+		off_t written = 0;
+		auto check_write = [&]() {
+			// A cancellation prompt can yield to another writer.
+			struct stat last = target;
+			if (written && fstat(fd, &last)) return false;
+			return proceed() && approved_files(last);
+		};
+		const bool truncated = copy_bytes(staged, writer, completed.st_size, buffer, written, check_write)
+				&& !ftruncate(writer, completed.st_size);
+		int error = truncated && !fsync(writer) ? 0 : errno;
+		if (::close(writer.Detach()) && !error) error = errno;
+		struct stat named{}, final{};
+		if (!error && (fstat(fd, &final) || sdc_stat(requested_path.c_str(), &named)
+				|| !SameFileVersion(final, named) || final.st_nlink != 1
+				|| final.st_size != completed.st_size
+				|| !matches_write(fd, staged, backup, written, written, buffer, staged_bytes))) error = ESTALE;
+		if (error) {
+			off_t restored = 0;
+			const off_t length = truncated ? written : std::max(written, target.st_size);
+			if ((written || truncated)
+					&& (!matches_write(fd, staged, backup, written, length, buffer, staged_bytes)
+						|| !copy_bytes(backup, fd, target.st_size, buffer, restored)
+						|| ftruncate(fd, target.st_size) || fsync(fd))) {
+				cleanup.keep = true;
+				fprintf(stderr, "Hexitor: original retained in %s/previous\n",
+						stage.Path().substr(0, stage.Path().rfind('/')).c_str());
+			}
+			errno = error;
+			return false;
+		}
+		std::swap(replacement._handle, shared._handle);
+		replacement._rw_mode = true;
+		return true;
+	};
+	if (!stage.Publish(false, save_shared)) return errno;
 	if (stage.PublishedByCopy()) {
 		// Exclusive-copy fallback created a different inode.
 		replacement.close();

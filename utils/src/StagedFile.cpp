@@ -170,7 +170,7 @@ int CopyAccessACL(int source, int destination)
 
 // A replacement must not silently broaden access or change ownership.
 static bool PreserveAccess(int directory, const std::string &from, const std::string &to,
-		const struct stat &original, const StageIO &io)
+		const struct stat &original, const StageIO &io, bool &owner_denied)
 {
 	const int flags = O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC;
 	int fd = openat(directory, "item", O_WRONLY | flags);
@@ -213,8 +213,10 @@ static bool PreserveAccess(int directory, const std::string &from, const std::st
 	if (io.copy_acl(input.value, fd) != 0)
 		return false;
 	if ((original.st_uid != staged.st_uid || original.st_gid != staged.st_gid)
-			&& io.set_owner(to.c_str(), original.st_uid, original.st_gid) != 0)
+			&& io.set_owner(to.c_str(), original.st_uid, original.st_gid) != 0) {
+		owner_denied = errno == EPERM || errno == EACCES;
 		return false;
+	}
 	guard.value = -1;
 	return close(fd) == 0;
 }
@@ -371,7 +373,7 @@ static void DiscardIncomplete(const std::string &path, const std::string &stage,
 		fprintf(stderr, "far2l: competing file retained at '%s'\n", failed.c_str());
 }
 
-bool StagedFile::Publish(bool inherit_parent)
+bool StagedFile::Publish(bool inherit_parent, const std::function<bool(int)> &on_owner_denied)
 {
 	if (_path.empty()) {
 		errno = EINVAL;
@@ -394,8 +396,10 @@ bool StagedFile::Publish(bool inherit_parent)
 	const auto &original = _approved.snapshot;
 	if (!_approved.Matches(_destination, _io))
 		return false;
-	if (S_ISREG(original.st_mode) && !PreserveAccess(_stage_fd, _destination, _path, original, _io))
-		return false;
+	bool owner_denied = false;
+	if (S_ISREG(original.st_mode) && !PreserveAccess(_stage_fd, _destination, _path, original, _io, owner_denied))
+		return owner_denied && on_owner_denied && _approved.Matches(_destination, _io)
+				&& on_owner_denied(_stage_fd);
 	struct stat staged{};
 	if (_io.stat_entry(_path.c_str(), &staged) != 0 || !_approved.Matches(_destination, _io))
 		return false;

@@ -92,6 +92,115 @@ static void check_source()
 
 }
 
+// Exercise the real Save As path without requiring root or a second account.
+static int denied_changes;
+static int deny_owner(const char*, uid_t, gid_t)
+{
+	++denied_changes;
+	errno = EPERM;
+	return -1;
+}
+
+enum class SharedAction { CancelPartial, ReplaceBeforeWrite, EditPartial, LimitWrite };
+static DWORD CALLBACK shared_progress(LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER,
+		DWORD, DWORD, HANDLE, HANDLE, LPVOID context)
+{
+	if (!denied_changes) return PROGRESS_CONTINUE;
+	const auto action = *static_cast<SharedAction*>(context);
+	if (action == SharedAction::LimitWrite) {
+		struct rlimit limit{};
+		require(!getrlimit(RLIMIT_FSIZE, &limit), "read shared write limit");
+		limit.rlim_cur = 70000;
+		require(!setrlimit(RLIMIT_FSIZE, &limit), "set shared write limit");
+	} else if (action == SharedAction::ReplaceBeforeWrite) {
+		fs::rename("target", "confirmed-target");
+		put("target", "other writer");
+	} else if (fs::file_size("target") > 8) {
+		if (action == SharedAction::EditPartial) put("target", "concurrent edit");
+		return PROGRESS_CANCEL;
+	}
+	return PROGRESS_CONTINUE;
+}
+
+static void check_shared()
+{
+	fs::create_directory("shared");
+	fs::current_path("shared");
+	const std::string source(132000, 'a');
+	put("source", source);
+	put("target", "previous");
+	require(!chmod("target", 0664), "set shared mode");
+	file f;
+	require(!f.open(L"source"), "open shared test source");
+	struct stat before{}, after{};
+	require(!stat("target", &before), "stat shared target");
+	StageIO io;
+	io.set_owner = deny_owner;
+	auto approval = ApprovedDestination::Version(before);
+	approval.snapshot.st_uid = before.st_uid ? 0 : 1;
+	Progress cancel{Action::CancelVerify};
+	require(f.save_as(L"target", {}, progress, &cancel, &approval, &io) == ERROR_CANCELLED,
+			"shared cancellation");
+	require(!denied_changes && contents("target") == "previous", "changed shared target on cancel");
+	for (auto action : {SharedAction::CancelPartial, SharedAction::ReplaceBeforeWrite, SharedAction::EditPartial,
+			SharedAction::LimitWrite}) {
+		denied_changes = 0;
+		require(file::file_exist(L"target", approval), "approve shared target");
+		approval.snapshot.st_uid = before.st_uid ? 0 : 1;
+		struct rlimit limit{};
+		require(!getrlimit(RLIMIT_FSIZE, &limit), "read shared file limit");
+		const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+		require(handler != SIG_ERR, "ignore shared file size signal");
+		const DWORD result = f.save_as(L"target", {}, shared_progress, &action, &approval, &io);
+		require(!setrlimit(RLIMIT_FSIZE, &limit), "restore shared file limit");
+		std::signal(SIGXFSZ, handler);
+		require(denied_changes == 1 && !wcscmp(f.name(), L"source") && contents("source") == source,
+				"shared failure changed the active editor");
+		if (action == SharedAction::ReplaceBeforeWrite) {
+			require(result == ESTALE && contents("target") == "other writer"
+					&& contents("confirmed-target") == "previous", "lost concurrent replacement");
+			fs::rename("confirmed-target", "target");
+		} else if (action == SharedAction::CancelPartial) {
+			require(result == ERROR_CANCELLED && contents("target") == "previous", "partial save not restored");
+		} else if (action == SharedAction::LimitWrite) {
+			require(result == EFBIG && contents("target") == "previous", "short shared write not restored");
+		} else {
+			require(result == ERROR_CANCELLED && contents("target") == "concurrent edit", "lost later edit");
+			fs::path recovery;
+			for (const auto& entry : fs::directory_iterator("."))
+				if (entry.is_directory()) recovery = entry.path() / "previous";
+			require(!recovery.empty() && contents(recovery.c_str()) == "previous", "missing recovery copy");
+			fs::remove(recovery);
+			fs::remove(recovery.parent_path());
+			put("target", "previous");
+		}
+	}
+	denied_changes = 0;
+	fs::create_hard_link("target", "other-name");
+	require(file::file_exist(L"target", approval), "approve hard link");
+	approval.snapshot.st_uid = before.st_uid ? 0 : 1;
+	require(f.save_as(L"target", {}, nullptr, nullptr, &approval, &io) == EPERM
+			&& contents("other-name") == "previous", "modified an additional hard link");
+	fs::remove("other-name");
+	denied_changes = 0;
+	require(file::file_exist(L"target", approval), "renew shared approval");
+	approval.snapshot.st_uid = before.st_uid ? 0 : 1;
+	require(!f.save_as(L"target", {{1, 'X'}}, nullptr, nullptr, &approval, &io),
+			"writable shared target rejected after owner change failed");
+	require(denied_changes == 1 && !stat("target", &after) && before.st_ino == after.st_ino
+			&& before.st_dev == after.st_dev && before.st_uid == after.st_uid
+			&& before.st_gid == after.st_gid && before.st_mode == after.st_mode, "changed shared metadata");
+	std::string expected(source);
+	expected[1] = 'X';
+	require(contents("target") == expected && contents("source") == source, "bad shared save");
+	require(f.size() == source.size() && f.writable() && !wcscmp(f.name(), L"target"), "wrong shared handle");
+	expected[2] = 'Y';
+	require(!f.save({{2, 'Y'}}) && contents("target") == expected, "editor kept the staged handle");
+	for (const auto& entry : fs::directory_iterator("."))
+		require(!entry.is_directory(), "shared staging directory leaked");
+	fs::current_path("..");
+}
+
 static void check_destination()
 {
 	const std::string source(132000, 'a');
@@ -187,6 +296,7 @@ static void check_destination()
 	file empty;
 	require(!empty.open(L"empty") && !empty.save_as(L"new", {}, nullptr, nullptr)
 			&& contents("new").empty(), "save empty file");
+	check_shared();
 }
 
 int main(int argc, char** argv)

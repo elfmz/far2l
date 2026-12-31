@@ -62,6 +62,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <RandomString.h>
 #include <errno.h>
+#include <optional>
 
 enum DeletionResult
 {
@@ -73,9 +74,10 @@ enum DeletionResult
 };
 
 static void ShellDeleteMsg(const wchar_t *Name, bool Wipe, int Percent);
-static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin);
+static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin,
+		bool absoluteLeaf = false);
 static DeletionResult ERemoveDirectory(const wchar_t *Name, bool Wipe);
-static DeletionResult RemoveToRecycleBin(const wchar_t *Name);
+static DeletionResult RemoveToRecycleBin(const wchar_t *Name, std::optional<struct stat> *approved = nullptr);
 static bool WipeFile(const wchar_t *Name);
 static bool WipeDirectory(const wchar_t *Name);
 static void PR_ShellDeleteMsg();
@@ -86,7 +88,7 @@ ULONG ProcessedItems;
 
 struct AskDeleteReadOnly
 {
-	AskDeleteReadOnly(const wchar_t *Name, bool Wipe);
+	AskDeleteReadOnly(const wchar_t *Name, bool Wipe, bool parentOnly = false);
 
 	~AskDeleteReadOnly()
 	{
@@ -169,8 +171,16 @@ static DeletionResult ShellConfirmDirectoryDeletion(const FARString &strFullName
 	return DELETE_YES;
 }
 
+static bool SameDeleteObject(const std::string &path, const struct stat &original)
+{
+	struct stat current{};
+	return sdc_lstat(path.c_str(), &current) == 0 && current.st_dev == original.st_dev
+			&& current.st_ino == original.st_ino && (current.st_mode & S_IFMT) == (original.st_mode & S_IFMT);
+}
+
 static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel *SrcPanel,
-		FARString strSelName, DWORD FileAttr, bool Wipe, int Opt_DeleteToRecycleBin)
+		FARString strSelName, DWORD FileAttr, bool Wipe, int Opt_DeleteToRecycleBin,
+		std::optional<struct stat> &approved)
 {
 	// для symlink`а не нужно подтверждение
 	DeletionResult DR;
@@ -188,8 +198,15 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 		ShellDeleteMsgState SDMS;
 		ScanTree ScTree(TRUE, TRUE, FALSE);
 		FARString strSelFullName = PanelItemFullName(SrcPanel, strSelName);
+		if (approved && !SameDeleteObject(strSelFullName.GetMB(), *approved)) {
+			WINPORT(SetLastError)(EBUSY);
+			Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotDeleteFolder, strSelFullName, Msg::Ok);
+			return DELETE_CANCEL;
+		}
 
-		ScTree.SetFindPath(strSelFullName, L"*", 0);
+		const bool direct = !Wipe && IsLocalPath(strSelFullName);
+		const DWORD scanFlags = direct ? FSCANTREE_REGULAR_NAMES | FSCANTREE_STOP_ON_ERROR : 0;
+		ScTree.SetFindPath(strSelFullName, L"*", scanFlags);
 		FAR_FIND_DATA_EX FindData;
 		FARString strFullName;
 		while (ScTree.GetNextName(&FindData, strFullName)) {
@@ -202,8 +219,33 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 					DR = ShellConfirmDirectoryDeletion(strFullName, Wipe);
 					if (DR == DELETE_SKIP)
 						ScTree.SkipDir();
+					else if (direct && DR == DELETE_YES && ScTree.ChildOpenDenied()) {
+						// rmdir can remove an unreadable empty child through its
+						// writable parent. On failure retain the enumeration error.
+						struct stat child{};
+						if (!sdc_lstat(strFullName.GetMB().c_str(), &child) && S_ISDIR(child.st_mode)
+								&& uint64_t(child.st_dev) == FindData.UnixDevice
+								&& uint64_t(child.st_ino) == FindData.UnixNode) {
+							bool removed = apiRemoveDirectory(strFullName);
+							if (!removed && (errno == EACCES || errno == EPERM)) {
+								AskDeleteReadOnly recovery(strFullName, false, true);
+								DR = recovery.Choice();
+								if (DR == DELETE_YES && SameDeleteObject(strFullName.GetMB(), child))
+									removed = apiRemoveDirectory(strFullName);
+								else if (DR == DELETE_SKIP)
+									ScTree.SkipDir();
+							}
+							if (removed) {
+								ScTree.SkipDir();
+								TreeList::DelTreeName(strFullName);
+								++ProcessedItems;
+								DR = DELETE_SUCCESS;
+							}
+						}
+					}
 				} else {
-					if (FindData.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+					if ((FindData.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT))
+							== FILE_ATTRIBUTE_READONLY)
 						apiMakeWritable(strFullName);
 
 					DR = ERemoveDirectory(strFullName, Wipe);
@@ -212,7 +254,7 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 						TreeList::DelTreeName(strFullName);
 				}
 			} else
-				DR = ShellRemoveFile(strFullName, Wipe, Opt_DeleteToRecycleBin);
+				DR = ShellRemoveFile(strFullName, Wipe, Opt_DeleteToRecycleBin, direct);
 
 			if (DR == DELETE_CANCEL)
 				return DELETE_CANCEL;
@@ -220,9 +262,14 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 			if (DR == DELETE_SUCCESS && UpdateDiz)
 				SrcPanel->DeleteDiz(strFullName);
 		}
+		if (const int error = ScTree.GetEnumerationError()) {
+			WINPORT(SetLastError)(error);
+			Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotDeleteFolder, strSelFullName, Msg::Ok);
+			return DELETE_CANCEL;
+		}
 	}
 
-	if (FileAttr & FILE_ATTRIBUTE_READONLY)
+	if (!DirSymLink && (FileAttr & FILE_ATTRIBUTE_READONLY))
 		apiMakeWritable(strSelName);
 
 	/*
@@ -232,7 +279,10 @@ static DeletionResult ShellDeleteDirectory(int ItemsCount, bool UpdateDiz, Panel
 	if (DirSymLink || !Opt_DeleteToRecycleBin || Wipe)
 		return ERemoveDirectory(strSelName, Wipe);
 
-	return RemoveToRecycleBin(strSelName);
+	DR = RemoveToRecycleBin(strSelName, &approved);
+	if (DR != DELETE_NO_RECYCLE_BIN)
+		++ProcessedItems;
+	return DR;
 }
 
 static void FormatDeleteMultipleFilesMsg(FARString &strDeleteFilesMsg, const int SelCount)
@@ -343,7 +393,7 @@ static bool ShellConfirmDeletion(Panel *SrcPanel, bool &Wipe)
 	return true;
 }
 
-static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe)
+static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe, bool Recycle)
 {
 	ULONG ItemsCount = 0;
 
@@ -354,7 +404,7 @@ static ULONG ShellCalcCountOfItemsToDelete(Panel *SrcPanel, bool Wipe)
 	SrcPanel->GetSelNameCompat(nullptr, FileAttr);
 	while (SrcPanel->GetSelNameCompat(&strSelName, FileAttr)) {
 		ItemsCount++;
-		if (!(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+		if ((!Recycle || Wipe) && !(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
 			if (FileAttr & FILE_ATTRIBUTE_DIRECTORY) {
 				if (!SDMS.Update(strSelName, Wipe))
 					return (ULONG)-1;
@@ -417,7 +467,7 @@ void ShellDelete(Panel *SrcPanel, bool Wipe)
 	ULONG ItemsCount = 0;
 
 	if (Opt.DelOpt.DelShowTotal) {
-		ItemsCount = ShellCalcCountOfItemsToDelete(SrcPanel, Wipe);
+		ItemsCount = ShellCalcCountOfItemsToDelete(SrcPanel, Wipe, Opt_DeleteToRecycleBin);
 		if (ItemsCount == (ULONG)-1)	// cancelled?
 			return;
 	}
@@ -440,10 +490,20 @@ void ShellDelete(Panel *SrcPanel, bool Wipe)
 			if (!NeedSetUpADir)
 				NeedSetUpADir = CheckUpdateAnotherPanel(SrcPanel, strSelName);
 
+			std::optional<struct stat> approved;
 			DR = ShellDeleteDirectory(ItemsCount, UpdateDiz, SrcPanel, strSelName, FileAttr, Wipe,
-					Opt_DeleteToRecycleBin);
-			if (DR == DELETE_NO_RECYCLE_BIN)
-				DR = ShellDeleteDirectory(ItemsCount, UpdateDiz, SrcPanel, strSelName, FileAttr, Wipe, FALSE);
+					Opt_DeleteToRecycleBin, approved);
+			if (DR == DELETE_NO_RECYCLE_BIN) {
+				if (ItemsCount && !(FileAttr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+					if (!SDMS.Update(strSelName, Wipe))
+						break;
+					DirInfo di;
+					if (di.FromFS(strSelName, 0) <= 0)
+						break;
+					ItemsCount+= di.DeviceCount + di.FileCount + di.DirCount;
+				}
+				DR = ShellDeleteDirectory(ItemsCount, UpdateDiz, SrcPanel, strSelName, FileAttr, Wipe, FALSE, approved);
+			}
 		} else {
 			DR = ShellRemoveFile(strSelName, Wipe, Opt_DeleteToRecycleBin);
 		}
@@ -508,12 +568,12 @@ void ShellDeleteMsg(const wchar_t *Name, bool Wipe, int Percent)
 	PreRedraw.SetParam(preRedrawItem.Param);
 }
 
-AskDeleteReadOnly::AskDeleteReadOnly(const wchar_t *Name, bool Wipe)
+AskDeleteReadOnly::AskDeleteReadOnly(const wchar_t *Name, bool Wipe, bool parentOnly)
 	:
 	_r(DELETE_YES)
 {
 	int MsgCode;
-	_ump = apiMakeWritable(Name);
+	_ump = apiMakeWritable(Name, parentOnly);
 
 	if (!_ump)		//(Attr & FILE_ATTRIBUTE_READONLY))
 		return;		//(DELETE_YES);
@@ -552,7 +612,7 @@ AskDeleteReadOnly::AskDeleteReadOnly(const wchar_t *Name, bool Wipe)
 	// return(DELETE_YES);
 }
 
-static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin)
+static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_DeleteToRecycleBin, bool absoluteLeaf)
 {
 	ProcessedItems++;
 	int MsgCode = 0;
@@ -562,7 +622,10 @@ static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_De
 		below will malfunction if current directory requires sudo
 	*/
 	FARString strFullName;
-	ConvertNameToFull(Name, strFullName);
+	if (absoluteLeaf)
+		strFullName = Name;
+	else
+		ConvertNameToFull(Name, strFullName);
 
 	if (Wipe || Opt_DeleteToRecycleBin) {
 		/*
@@ -630,14 +693,20 @@ static DeletionResult ShellRemoveFile(const wchar_t *Name, bool Wipe, int Opt_De
 			*/
 			const std::string &mbFullName = strFullName.GetMB();
 			if (!AskDeleteRO) {
-				if (remove(mbFullName.c_str()) == 0 || errno == ENOENT) {
+				if ((absoluteLeaf ? unlink : remove)(mbFullName.c_str()) == 0 || errno == ENOENT) {
 					break;
 				}
-				AskDeleteRO.reset(new AskDeleteReadOnly(strFullName, Wipe));
-				if (AskDeleteRO->Choice() != DELETE_YES)
-					return AskDeleteRO->Choice();
+				// A stale leaf must never make a directory writable. A symlink
+				// needs only the containing directory's permission to unlink it.
+				struct stat st{};
+				const bool known = sdc_lstat(mbFullName.c_str(), &st) == 0;
+				if (!absoluteLeaf || (known && !S_ISDIR(st.st_mode))) {
+					AskDeleteRO.reset(new AskDeleteReadOnly(strFullName, Wipe, known && S_ISLNK(st.st_mode)));
+					if (AskDeleteRO->Choice() != DELETE_YES)
+						return AskDeleteRO->Choice();
+				}
 			}
-			if (sdc_remove(mbFullName.c_str()) == 0 || errno == ENOENT) {
+			if ((absoluteLeaf ? sdc_unlink : sdc_remove)(mbFullName.c_str()) == 0 || errno == ENOENT) {
 				break;
 			}
 		} else {
@@ -685,7 +754,13 @@ DeletionResult ERemoveDirectory(const wchar_t *Name, bool Wipe)
 				break;
 		} else {
 			if (is_symlink) {
-				if (sdc_unlink(Wide2MB(Name).c_str()) == 0)		// if (apiDeleteFile(Name))
+				const std::string path = Wide2MB(Name);
+				if (unlink(path.c_str()) == 0 || errno == ENOENT)
+					break;
+				AskDeleteReadOnly recovery(Name, Wipe, true);
+				if (recovery.Choice() != DELETE_YES)
+					return recovery.Choice();
+				if (sdc_unlink(path.c_str()) == 0 || errno == ENOENT)
 					break;
 			}
 			if (apiRemoveDirectory(Name))
@@ -720,16 +795,18 @@ DeletionResult ERemoveDirectory(const wchar_t *Name, bool Wipe)
 	return DELETE_SUCCESS;
 }
 
-static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
+static DeletionResult RemoveToRecycleBin(const wchar_t *Name, std::optional<struct stat> *approved)
 {
 	FARString err_file;
 	FarMkTempEx(err_file, L"trash");
 
 	FARString FullName;
 	ConvertNameToFull(Name, FullName);
-	std::string name_arg = FullName.GetMB();
+	const auto &path = FullName.GetMB();
+	std::string name_arg = path;
 	std::string err_file_arg = err_file.GetMB();
-
+	struct stat original{};
+	const bool identified = sdc_lstat(path.c_str(), &original) == 0;
 
 	unsigned int flags = EF_HIDEOUT;
 	if (sudo_client_is_required_for(ExtractFilePath(name_arg).c_str(), true)
@@ -739,11 +816,23 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 	QuoteCmdArgIfNeed(name_arg);
 	QuoteCmdArgIfNeed(err_file_arg);
 
-	std::string cmd = GetMyScriptQuoted("trash.sh");
+	std::string cmd = "exec " + GetMyScriptQuoted("trash.sh");
 	cmd+= ' ';
 	cmd+= name_arg;
 	cmd+= ' ';
 	cmd+= err_file_arg;
+
+	auto sameObject = [&] {
+		return identified && SameDeleteObject(path, original);
+	};
+
+	auto changed = [&] {
+		if (SkipRecycleMode != -1)
+			return DELETE_SKIP;
+		WINPORT(SetLastError)(EBUSY);
+		return Message(MSG_WARNING | MSG_ERRORTYPE, 2, Msg::Error, Msg::CannotDeleteFile,
+				Name, Msg::DeleteSkip, Msg::DeleteCancel) == 0 ? DELETE_SKIP : DELETE_CANCEL;
+	};
 
 	for (;;) {
 		int r = farExecuteA(cmd.c_str(), flags);
@@ -759,6 +848,8 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 
 		if (r == 0)
 			return DELETE_SUCCESS;
+		if (!sameObject())
+			return changed();
 
 		const int MsgCode = (SkipRecycleMode != -1)
 				? SkipRecycleMode
@@ -775,8 +866,14 @@ static DeletionResult RemoveToRecycleBin(const wchar_t *Name)
 			case 2:
 				return DELETE_SKIP;
 			case 1:
+				if (!sameObject())
+					return changed();
+				if (approved)
+					*approved = original;
 				return DELETE_NO_RECYCLE_BIN;
 		}
+		if (!sameObject())
+			return changed();
 	}
 }
 

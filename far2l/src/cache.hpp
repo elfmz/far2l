@@ -113,5 +113,4 @@ private:
 		BufferSize = 0x10000
 	};
 	DWORD FreeSize;
-	bool Flushed;
 };

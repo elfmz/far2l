@@ -29,6 +29,7 @@
 #include <LocalSocket.h>
 #include <utimens_compat.h>
 #include "sudo_private.h"
+#include "NativeFileOperations.hpp"
 
 namespace Sudo
 {
@@ -137,7 +138,12 @@ namespace Sudo
 		DIR *d;
 		bt.RecvPOD(d);
 		bt.RecvErrno();
-		struct dirent *de = dirs.Check(d) ? readdir(d) : nullptr;
+		if (!dirs.Check(d)) {
+			bt.SendInt(EBADF);
+			return;
+		}
+		errno = 0;
+		struct dirent *de = readdir(d);
 		if (de) {
 			// It appears that actual size of allocated memory for de
 			// can be less than sizeof(*de), so direct send sometimes
@@ -405,6 +411,23 @@ namespace Sudo
 			bt.SendErrno();
 	}
 	
+#if defined(__APPLE__) || defined(__linux__)
+	static void OnSudoDispatch_ReplaceHardLink(BaseTransaction &bt)
+	{
+		std::string source, destination;
+		struct stat approved{};
+		bt.RecvStr(source);
+		bt.RecvStr(destination);
+		bt.RecvPOD(approved.st_dev);
+		bt.RecvPOD(approved.st_ino);
+		bt.RecvPOD(approved.st_mode);
+		const int result = ReplaceHardLinkNative(source.c_str(), destination.c_str(), approved);
+		bt.SendInt(result);
+		if (result != 0)
+			bt.SendErrno();
+	}
+#endif
+
 	void OnSudoDispatch(SudoCommand cmd, BaseTransaction &bt, OpenedDirs &dirs)
 	{
 		//fprintf(stderr, "OnSudoDispatch: %u\n", cmd);
@@ -492,6 +515,10 @@ namespace Sudo
 				OnSudoDispatch_TwoPaths(&rename, bt);
 				break;
 
+			case SUDO_CMD_RENAME_NOREPLACE:
+				OnSudoDispatch_TwoPaths(&RenameNoReplace, bt);
+				break;
+
 			case SUDO_CMD_SYMLINK:
 				OnSudoDispatch_TwoPaths(&symlink, bt);
 				break;
@@ -527,6 +554,12 @@ namespace Sudo
 			case SUDO_CMD_MKNOD:
 				OnSudoDispatch_MkNod(bt);
 				break;
+
+#if defined(__APPLE__) || defined(__linux__)
+			case SUDO_CMD_REPLACE_HARDLINK:
+				OnSudoDispatch_ReplaceHardLink(bt);
+				break;
+#endif
 
 			case SUDO_CMD_LUTIMES:
 				OnSudoDispatch_LUtimes(bt);

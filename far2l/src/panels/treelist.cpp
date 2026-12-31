@@ -1768,6 +1768,10 @@ int TreeList::ReadTreeFile()
 			item->Collapsed = collapsedFlag;
 			ListData.emplace_back(std::move(item));
 		}
+		if (GetStr.HasReadError()) {
+			ListData.clear();
+			return FALSE;
+		}
 	}
 
 	TreeFile.Close();

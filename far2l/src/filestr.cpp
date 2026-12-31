@@ -466,8 +466,12 @@ public:
 		} else {
 			for (;;) {
 				if (context.ReadPos >= context.ReadSize) {
-					if (!(context.SrcFile.Read(ReadBuf.data(), ReadBuf.size() * sizeof(CHAR_T), &context.ReadSize)
-								&& context.ReadSize)) {
+					if (!context.SrcFile.Read(ReadBuf.data(), ReadBuf.size() * sizeof(CHAR_T), &context.ReadSize)) {
+						context.ReadFailed = true;
+						context.ReadSize = 0;
+						return -1;
+					}
+					if (!context.ReadSize) {
 						if (!CurLength) {
 							ExitCode = 0;
 						}
@@ -570,7 +574,7 @@ int GetFileString::GetString(LPWSTR *DestStr, UINT nCodePage, int &Length)
 			UTF32Reader.reset(new UTF32_StringReader(context));
 
 		nExitCode = UTF32Reader->GetString((uint32_t **)DestStr, Length, nCodePage == CP_UTF32BE);
-		if (nExitCode && nCodePage == CP_UTF32BE)
+		if (nExitCode > 0 && nCodePage == CP_UTF32BE)
 			RevBytes(*DestStr, Length);
 
 		return nExitCode;
@@ -583,6 +587,7 @@ int GetFileString::GetString(LPWSTR *DestStr, UINT nCodePage, int &Length)
 
 		uint16_t *u16 = NULL;
 		nExitCode = UTF16Reader->GetString(&u16, Length, nCodePage == CP_UTF16BE);
+		if (nExitCode <= 0) return nExitCode;
 		if (sizeof(wchar_t) == 2) {
 			*DestStr = (LPWSTR)u16;
 			if (nExitCode && nCodePage == CP_UTF32BE)
@@ -653,42 +658,30 @@ int GetFileString::GetString(LPWSTR *DestStr, UINT nCodePage, int &Length)
 	return 1;
 }
 
-static bool GetFileFormatBySignature(File &file, UINT &nCodePage)
+bool ReadFileSignature(File &file, UINT &nCodePage, bool &found)
 {
+	found = false;
 	DWORD dwTemp = 0;
 	DWORD Readed = 0;
 	if (!file.Read(&dwTemp, sizeof(dwTemp), &Readed)) {
 		fprintf(stderr, "%s: read error %u\n", __FUNCTION__, WINPORT(GetLastError)());
 		return false;
 	}
-	if (Readed >= 4 && dwTemp == SIGN_UTF32LE) {
-		nCodePage = CP_UTF32LE;
-		file.SetPointer(4, nullptr, FILE_BEGIN);
-		return true;
-	}
-	if (Readed >= 4 && dwTemp == SIGN_UTF32BE) {
-		nCodePage = CP_UTF32BE;
-		file.SetPointer(4, nullptr, FILE_BEGIN);
-		return true;
-	}
-	if (Readed >= 2 && LOWORD(dwTemp) == SIGN_UTF16LE) {
-		nCodePage = CP_UTF16LE;
-		file.SetPointer(2, nullptr, FILE_BEGIN);
-		return true;
-	}
-	if (Readed >= 2 && LOWORD(dwTemp) == SIGN_UTF16BE) {
-		nCodePage = CP_UTF16BE;
-		file.SetPointer(2, nullptr, FILE_BEGIN);
-		return true;
-	}
-	if (Readed >= 3 && (dwTemp & 0x00FFFFFF) == SIGN_UTF8) {
+	int skip = 0;
+	if (Readed >= 4 && (dwTemp == SIGN_UTF32LE || dwTemp == SIGN_UTF32BE)) {
+		nCodePage = dwTemp == SIGN_UTF32LE ? CP_UTF32LE : CP_UTF32BE;
+		skip = 4;
+	} else if (Readed >= 2 && (LOWORD(dwTemp) == SIGN_UTF16LE || LOWORD(dwTemp) == SIGN_UTF16BE)) {
+		nCodePage = LOWORD(dwTemp) == SIGN_UTF16LE ? CP_UTF16LE : CP_UTF16BE;
+		skip = 2;
+	} else if (Readed >= 3 && (dwTemp & 0x00FFFFFF) == SIGN_UTF8) {
 		nCodePage = CP_UTF8;
-		file.SetPointer(3, nullptr, FILE_BEGIN);
-		return true;
+		skip = 3;
 	}
-
-	file.SetPointer(0, nullptr, FILE_BEGIN);
-	return false;
+	if (!file.SetPointer(skip, nullptr, FILE_BEGIN))
+		return false;
+	found = skip != 0;
+	return true;
 }
 
 template <class T>
@@ -718,14 +711,21 @@ size_t EstimateEncodingValidity(bool rev, const void *buf, size_t size)
 	return out;
 }
 
-static bool GetFileFormatByHeuristics(File &file, UINT &nCodePage)
+static bool GetFileFormatByHeuristics(File &file, UINT &nCodePage, bool *readError)
 {
-	file.SetPointer(0, nullptr, FILE_BEGIN);
+	if (readError) *readError = true;
+	if (!file.SetPointer(0, nullptr, FILE_BEGIN)) return false;
 	std::vector<BYTE> Buffer(0x8000);	// std::vector guarantees proper alignment (>=alignof(std::max_align_t))
 	DWORD ReadSize = 0;
-	bool ReadResult = file.Read(Buffer.data(), Buffer.size(), &ReadSize);
-	file.SetPointer(0, nullptr, FILE_BEGIN);
-	if (!ReadResult || ReadSize < 2)
+	if (!file.Read(Buffer.data(), Buffer.size(), &ReadSize)) {
+		const auto error = WINPORT(GetLastError)();
+		file.SetPointer(0, nullptr, FILE_BEGIN);
+		WINPORT(SetLastError)(error);
+		return false;
+	}
+	if (!file.SetPointer(0, nullptr, FILE_BEGIN)) return false;
+	if (readError) *readError = false;
+	if (ReadSize < 2)
 		return false;
 
 	const auto Val16LE = EstimateEncodingValidity<uint16_t>(false, Buffer.data(), ReadSize);
@@ -760,9 +760,15 @@ static bool GetFileFormatByHeuristics(File &file, UINT &nCodePage)
 	return false;
 }
 
-bool GetFileFormat(File &file, UINT &nCodePage, bool *pSignatureFound, bool bUseHeuristics)
+bool GetFileFormat(File &file, UINT &nCodePage, bool *pSignatureFound, bool bUseHeuristics, bool *pReadError)
 {
-	const bool bSignatureFound = GetFileFormatBySignature(file, nCodePage);
+	if (pReadError) *pReadError = false;
+	bool bSignatureFound = false;
+	if (!ReadFileSignature(file, nCodePage, bSignatureFound)) {
+		if (pReadError) *pReadError = true;
+		if (pSignatureFound) *pSignatureFound = false;
+		return false;
+	}
 
 	if (pSignatureFound)
 		*pSignatureFound = bSignatureFound;
@@ -773,7 +779,7 @@ bool GetFileFormat(File &file, UINT &nCodePage, bool *pSignatureFound, bool bUse
 	if (!bUseHeuristics)
 		return false;
 
-	return GetFileFormatByHeuristics(file, nCodePage);
+	return GetFileFormatByHeuristics(file, nCodePage, pReadError);
 }
 
 bool GetFileFormat2(FARString strFileName, UINT &nCodePage, bool *pSignatureFound, bool bUseHeuristics,

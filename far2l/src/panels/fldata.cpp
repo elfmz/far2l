@@ -11,9 +11,7 @@ ListDataVec::~ListDataVec()
 
 void ListDataVec::Clear()
 {
-	for (auto &pItem : *this) {
-		delete pItem;	//!!! see ~FileListItem
-	}
+	Blocks.clear();
 	clear();
 	shrink_to_fit();
 }
@@ -28,13 +26,15 @@ FileListItem *ListDataVec::Add()
 
 	FileListItem *item = nullptr;
 	try {
-		item = new FileListItem;
+		if (size() / BlockSize == Blocks.size())
+			Blocks.emplace_back(std::make_unique<Slot[]>(BlockSize));
+		item = &Blocks.back()[size() % BlockSize].emplace();
 		item->Position = (int)size();
 		emplace_back(item);
 
 	} catch (std::exception &e) {
 		fprintf(stderr, "ListDataVec::Add: %s\n", e.what());
-		delete item;
+		if (item) Blocks.back()[size() % BlockSize].reset();
 		return nullptr;
 	}
 

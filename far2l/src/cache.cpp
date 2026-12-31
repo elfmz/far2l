@@ -281,7 +281,7 @@ DWORD BufferedFileView::DirectReadAt(UINT64 Ptr, LPVOID Data, DWORD DataSize)
 
 CachedWrite::CachedWrite(File &file)
 	:
-	Buffer(reinterpret_cast<LPBYTE>(malloc(BufferSize))), file(file), FreeSize(BufferSize), Flushed(false)
+	Buffer(reinterpret_cast<LPBYTE>(malloc(BufferSize))), file(file), FreeSize(BufferSize)
 {}
 
 CachedWrite::~CachedWrite()
@@ -295,45 +295,35 @@ CachedWrite::~CachedWrite()
 
 bool CachedWrite::Write(LPCVOID Data, DWORD DataSize)
 {
-	bool Result = false;
-	bool SuccessFlush = true;
-
-	if (Buffer) {
-		if (DataSize > FreeSize) {
-			SuccessFlush = Flush();
+	if (!Buffer || (DataSize > FreeSize && !Flush())) return false;
+	if (DataSize > BufferSize) {
+		auto bytes = static_cast<const unsigned char *>(Data);
+		while (DataSize) {
+			DWORD written = 0;
+			if (!file.Write(bytes, DataSize, &written) || !written) return false;
+			bytes+= written;
+			DataSize-= written;
 		}
-
-		if (SuccessFlush) {
-			if (DataSize > FreeSize) {
-				DWORD WrittenSize = 0;
-
-				if (file.Write(Data, DataSize, &WrittenSize) && DataSize == WrittenSize) {
-					Result = true;
-				}
-			} else {
-				memcpy(&Buffer[BufferSize - FreeSize], Data, DataSize);
-				FreeSize-= DataSize;
-				Flushed = false;
-				Result = true;
-			}
-		}
+	} else {
+		memcpy(Buffer + BufferSize - FreeSize, Data, DataSize);
+		FreeSize-= DataSize;
 	}
-	return Result;
+	return true;
 }
 
 bool CachedWrite::Flush()
 {
-	if (Buffer) {
-		if (!Flushed) {
-			DWORD WrittenSize = 0;
-
-			if (file.Write(Buffer, BufferSize - FreeSize, &WrittenSize, nullptr)
-					&& BufferSize - FreeSize == WrittenSize) {
-				Flushed = true;
-				FreeSize = BufferSize;
-			}
+	if (!Buffer) return false;
+	DWORD offset = 0;
+	while (FreeSize < BufferSize) {
+		DWORD written = 0;
+		const bool ok = file.Write(Buffer + offset, BufferSize - FreeSize, &written);
+		offset+= written;
+		FreeSize+= written;
+		if (!ok || !written) {
+			if (offset) memmove(Buffer, Buffer + offset, BufferSize - FreeSize);
+			return false;
 		}
 	}
-
-	return Flushed;
+	return true;
 }

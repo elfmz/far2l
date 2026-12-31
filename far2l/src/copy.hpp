@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_set>
 
 /*
 copy.hpp
@@ -33,6 +34,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include "CopyBufferSizer.hpp"
 #include "dizlist.hpp"
 #include "udlist.hpp"
 #include "flink.hpp"
@@ -44,7 +46,10 @@ class FileFilter;
 #include "FARString.hpp"
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <sys/stat.h>
 #include <vector>
 
 enum COPY_CODES
@@ -57,6 +62,7 @@ enum COPY_CODES
 	COPY_SUCCESS,
 	COPY_SUCCESS_MOVE,
 	COPY_RETRY,
+	COPY_SOURCE_RETAINED,  // Append/resume succeeded, but source removal was skipped.
 };
 
 enum COPY_SYMLINK
@@ -112,10 +118,12 @@ struct ShellCopyProgressState
 class ShellCopyFileExtendedAttributes
 {
 	FileExtendedAttributes _xattr;
-	bool _apply;
+	FemaleBool _query;
 
 public:
 	ShellCopyFileExtendedAttributes(File &f);
+	bool NoAttributesToCopy() const { return _query == FB_YES && _xattr.empty(); }
+	void PreserveAccessAcl() { _xattr.erase("system.posix_acl_access"); }
 	void ApplyToCopied(File &f);
 };
 
@@ -129,11 +137,21 @@ struct ShellCopyBuffer
 	DWORD Size;
 
 private:
-	char *const Buffer;
+	std::unique_ptr<char[]> Buffer;
 
 public:
-	char *const Ptr;
+	char *Ptr = nullptr;
+	bool EnsureAllocated();
 };
+
+struct VerifiedMove
+{
+	FARString Destination;
+	struct stat SourceEntry, Source, Target;
+	bool RefreshPublishedTarget();
+};
+
+class CopyDestination;
 
 class ShellFileTransfer
 {
@@ -149,36 +167,57 @@ class ShellFileTransfer
 	uint64_t _ResumeOffset = 0;
 	DWORD _DstFlags    = 0;
 	DWORD _ModeToCreateWith = 0;
+	struct stat _MoveSourceEntry{};
+	std::optional<struct stat> _MoveSourceAtOpen;
+	std::optional<struct stat> _MoveResumeSource;
+	mode_t _ResumeTargetMode = 0;
+	std::optional<VerifiedMove> _EmptyMoveResume;
+	class ResumeDestinationMode;
+	std::unique_ptr<ResumeDestinationMode> _ResumePermissions;
 
-	File _SrcFile, _DestFile;
+	File _SrcFile, _DestFile, _ResumeTargetReader;
 	bool _LastWriteWasHole = false;
+	bool _SourceAtEnd = false;
+	bool _WroteDestination = false;
+	bool _TrySparseSeek = true;
+	uint64_t _SparseProbeAfter = 0;
 	bool _Done             = false;
+	bool _UseCOW;
+	bool _DiscardOnFailure;
+	CopyBufferSizer _BufferSizer;
 	std::unique_ptr<ShellCopyFileExtendedAttributes> _XAttrCopyPtr;
 
 	void Undo();
+	struct stat VerifyMoveResume(off_t length, const FAR_FIND_DATA_EX *approved = nullptr);
 	void RetryCancel(const wchar_t *Text, const wchar_t *Object);
 	DWORD PieceWrite(const void *Data, DWORD Size);
 	DWORD PieceWriteHole(DWORD Size);
+	DWORD SkipSourceHole();
 	DWORD PieceCopy();
 
 public:
 	ShellFileTransfer(const wchar_t *SrcName, const FAR_FIND_DATA_EX &SrcData, const FARString &strDestName,
-			bool Append, bool Resume, ShellCopyBuffer &CopyBuffer, COPY_FLAGS &Flags,
-			ShellCopyProgressState &ProgressState);
+			CopyDestination &output, bool Append, bool Resume,
+			ShellCopyBuffer &CopyBuffer, COPY_FLAGS &Flags, ShellCopyProgressState &ProgressState,
+			const std::function<int()> &TakeSource, const FAR_FIND_DATA_EX *resumeTarget);
 	~ShellFileTransfer();
 
-	void Do();
+	std::optional<VerifiedMove> Do(bool copyResumeAccessMode);
 };
 
 class ShellCopy
 {
 	COPY_FLAGS Flags;
+	std::optional<VerifiedMove> MoveBeforeDelete;
 	ShellCopyProgressState ProgressState;
 	Panel *SrcPanel, *DestPanel;
 	int SrcPanelMode, DestPanelMode;
 	DizList DestDiz;
 	DizList SourceDiz;
+	std::vector<FARString> PendingDizDeletes;
+	std::vector<FARString> PendingDizRenames;
 	FARString strDestDizPath;
+	bool SharedDizDirectory = false;
 	FARString strCopiedName;
 	FARString strRenamedName;
 	FARString strRenamedFilesPath;
@@ -200,8 +239,13 @@ class ShellCopy
 	bool Background{false};
 	bool FrameLocked{false};
 	bool UpdateDiz{false};
+	bool CopyTotalsCalculated{false};
 	FARString SourceDir;
 	std::vector<FARString> OperationItems;
+	std::unordered_set<std::wstring> CompletedSelection;
+	bool TrackSelection = false;
+	void CompleteSelection(const FARString &name);
+	void ApplyCompletedSelection();
 	std::vector<FARString> OperationDestinations;
 	struct TreeUpdate
 	{
@@ -226,14 +270,17 @@ class ShellCopy
 
 	bool IsSymlinkTargetAlsoCopied(const wchar_t *SymLink);
 
+	std::optional<COPY_CODES> TryRenameDirectory(const wchar_t *destination);
 	COPY_CODES CopyFileTree(const wchar_t *Dest);
 	COPY_CODES ShellCopyOneFile(const wchar_t *Src, const FAR_FIND_DATA_EX &SrcData, FARString &strDest,
-			int KeepPathPos, int Rename);
+			int KeepPathPos, int Rename, const std::function<int()> &TakeSource = {});
+	bool CopyAsSymlink(const wchar_t *source, const wchar_t *destination, DWORD attributes);
 	COPY_CODES ShellCopyOneFileNoRetry(const wchar_t *Src, const FAR_FIND_DATA_EX &SrcData,
-			FARString &strDest, int KeepPathPos, int Rename);
+			FARString &strDest, int KeepPathPos, int Rename, const std::function<int()> &TakeSource);
 
 	int ShellCopyFile(const wchar_t *SrcName, const FAR_FIND_DATA_EX &SrcData, FARString &strDestName,
-			int Append, int Resume);
+			int Append, int Resume, const std::function<int()> &TakeSource, const struct stat *hardLinkTarget,
+			const FAR_FIND_DATA_EX *resumeTarget = nullptr, bool copyResumeAccessMode = false);
 
 	int DeleteAfterMove(const wchar_t *Name, DWORD Attr);
 	void SetDestDizPath(const wchar_t *DestPath);
@@ -253,8 +300,10 @@ class ShellCopy
 	void RenameTreeName(const wchar_t *source, const wchar_t *destination);
 	void ApplyTreeUpdates();
 	void CreatePath(FARString &path);
-	void CopyDiz(const wchar_t *source, const wchar_t *destination);
-	void DeleteDiz(const wchar_t *source);
+	bool CopyDiz(const wchar_t *source, const wchar_t *destination);
+	const FARString &DizDestination(const FARString &source) const;
+	bool SameDizDirectory() const;
+	void FinishDizMove(const FARString &source, const FARString &destination);
 	void FlushDiz();
 	void UnlockFrame();
 	void Start(const std::shared_ptr<ShellCopy> &self, Panel *SrcPanel, int Move, int Link,

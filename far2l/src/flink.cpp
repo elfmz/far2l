@@ -56,7 +56,6 @@ int WINAPI GetNumberOfLinks(const wchar_t *Name)
 
 static std::string SymName(const wchar_t *ExistingName, const wchar_t *NewName)
 {
-	fprintf(stderr, "SymTarget('%ls', '%ls')\n", ExistingName, NewName);
 	std::string out(Wide2MB(NewName));
 	if (!out.empty() && out[out.size() - 1] == GOOD_SLASH) {
 		const wchar_t *slash = wcsrchr(ExistingName, GOOD_SLASH);
@@ -90,6 +89,20 @@ int WINAPI MkHardLink(const wchar_t *ExistingName, const wchar_t *NewName)
 
 	return 1;
 }
+
+#if defined(__APPLE__) || defined(__linux__)
+int ReplaceHardLink(const wchar_t *existingName, const wchar_t *newName, const struct stat &approved)
+{
+	const int result = sdc_replace_hardlink(SymSubject(existingName).c_str(), SymName(existingName, newName).c_str(), &approved);
+	if (result > 0) {
+		WINPORT(SetLastError)(errno);
+		FARString parent = newName;
+		CutToSlash(parent);
+		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Warning, Msg::SetAttrCannotFor, parent, Msg::Ok);
+	}
+	return result >= 0;
+}
+#endif
 
 int WINAPI
 MkSymLink(const wchar_t *ExistingName, const wchar_t *NewName, ReparsePointTypes LinkType, bool CanShowMsg)

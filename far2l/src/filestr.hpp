@@ -93,6 +93,7 @@ struct GetFileStringContext
 	File &SrcFile;
 	bool bCrCr;
 	bool SomeDataLost;
+	bool ReadFailed = false;
 	DWORD ReadPos;
 	DWORD ReadSize;
 };
@@ -112,6 +113,7 @@ public:
 	int PeekString(LPWSTR *DestStr, UINT nCodePage, int &Length);
 	int GetString(LPWSTR *DestStr, UINT nCodePage, int &Length);
 	bool IsConversionValid() { return !context.SomeDataLost; }
+	bool HasReadError() const { return context.ReadFailed; }
 
 private:
 	GetFileString(const GetFileString &) = delete;
@@ -130,6 +132,8 @@ private:
 	std::wstring Buffer;
 };
 
-bool GetFileFormat(File &file, UINT &nCodePage, bool *pSignatureFound = nullptr, bool bUseHeuristics = true);
+bool ReadFileSignature(File &file, UINT &codePage, bool &found);
+bool GetFileFormat(File &file, UINT &nCodePage, bool *pSignatureFound = nullptr, bool bUseHeuristics = true,
+		bool *pReadError = nullptr);
 bool GetFileFormat2(FARString strFileName, UINT &nCodePage, bool *pSignatureFound, bool bUseHeuristics,
 		bool bCheckIfSupported);

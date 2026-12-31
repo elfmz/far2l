@@ -1497,7 +1497,15 @@ int FileEditor::LoadFile(const wchar_t *Name, int &UserBreak)
 	bool Detect = false;
 	if (m_codepage == CP_AUTODETECT || IsUnicodeOrUtfCodePage(m_codepage)) {
 		bool bSignatureDetected = false;
-		Detect = GetFileFormat(EditFile, dwCP, &bSignatureDetected, Opt.EdOpt.AutoDetectCodePage != 0);
+		bool readError = false;
+		Detect = GetFileFormat(EditFile, dwCP, &bSignatureDetected, Opt.EdOpt.AutoDetectCodePage != 0, &readError);
+		if (readError) {
+			SysErrorCode = WINPORT(GetLastError)();
+			UserBreak = -1;
+			Flags.Set(FFILEEDIT_OPENFAILED);
+			EditFile.Close();
+			return FALSE;
+		}
 
 		// Проверяем поддерживается или нет задетектировання кодовая страница
 		if (Detect) {
@@ -1541,6 +1549,10 @@ int FileEditor::LoadFile(const wchar_t *Name, int &UserBreak)
 
 	while ((GetCode = GetStr.GetString(&Str, m_codepage, StrLength))) {
 		if (GetCode == -1) {
+			SysErrorCode = WINPORT(GetLastError)();
+			UserBreak = -1;
+			m_editor->EndBulkLoad();
+			Flags.Set(FFILEEDIT_OPENFAILED);
 			EditFile.Close();
 			return FALSE;
 		}
@@ -1624,6 +1636,9 @@ bool FileEditor::ReloadFile(const wchar_t *Name)
 	m_editor->ProcessKey(KEY_CTRLU);
 	if (!LoadFile(Name, UserBreak))
 	{
+		// EE_CLOSE handlers can query the cursor even after a failed reload.
+		// The first insertion also restores CurLine and TopScreen.
+		if (!m_editor->TopList) m_editor->InsertString(L"", 0);
 		if (UserBreak != 1) {
 			WINPORT(SetLastError)(SysErrorCode);
 			Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::EditTitle, Msg::EditCannotOpen, Name,
@@ -2509,6 +2524,8 @@ int FileEditor::EditorControl(int Command, void *Param)
 	if (m_bClosing && (Command != ECTL_GETINFO) && (Command != ECTL_GETBOOKMARKS)
 			&& (Command != ECTL_GETFILENAME))
 		return FALSE;
+	if (Command == ECTL_GETINFO && !m_editor->TopList)
+		return FALSE;
 
 	switch (Command) {
 		case ECTL_GETFILENAME: {
@@ -2821,11 +2838,9 @@ FARString FileEditor::ComposeCacheName()
 
 void FileEditor::SaveToCache()
 {
-	EditorCacheParams cp;
-	m_editor->GetCacheParams(&cp);
-
-	if (!Flags.Check(FFILEEDIT_OPENFAILED))		//????
-	{
+	if (!Flags.Check(FFILEEDIT_OPENFAILED)) {
+		EditorCacheParams cp;
+		m_editor->GetCacheParams(&cp);
 		PosCache poscache{};
 		poscache.Param[0] = cp.Line;
 		poscache.Param[1] = cp.ScreenLine;

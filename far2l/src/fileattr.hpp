@@ -33,6 +33,15 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <optional>
+#include <sys/types.h>
+
+struct FileOwnershipCache
+{
+	std::optional<uid_t> owner;
+	std::optional<gid_t> group;
+};
+
 enum SETATTR_RET_CODES
 {
 	SETATTR_RET_UNKNOWN = -1,
@@ -45,5 +54,7 @@ enum SETATTR_RET_CODES
 int ESetFileMode(const wchar_t *Name, DWORD Mode, int SkipMode = SETATTR_RET_UNKNOWN);
 int ESetFileTime(const wchar_t *Name, FILETIME *AccessTime, FILETIME *ModifyTime, DWORD FileAttr,
 		int SkipMode = SETATTR_RET_UNKNOWN);
-int ESetFileOwner(LPCWSTR Name, LPCWSTR Owner, int SkipMode = SETATTR_RET_UNKNOWN);
-int ESetFileGroup(LPCWSTR Name, LPCWSTR Group, int SkipMode = SETATTR_RET_UNKNOWN);	// todo
+int ESetFileOwner(LPCWSTR Name, LPCWSTR Owner, int SkipMode = SETATTR_RET_UNKNOWN,
+		FileOwnershipCache *Cache = nullptr);
+int ESetFileGroup(LPCWSTR Name, LPCWSTR Group, int SkipMode = SETATTR_RET_UNKNOWN,
+		FileOwnershipCache *Cache = nullptr);

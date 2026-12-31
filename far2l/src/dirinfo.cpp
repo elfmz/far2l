@@ -302,7 +302,9 @@ int DirInfo::FromFS(const wchar_t *DirName, DWORD Flags, FileFilter *Filter, Dir
 	// Временные хранилища имён каталогов
 	strLastDirName.Clear();
 	strCurDirName.Clear();
-	ScTree.SetFindPath(DirName, L"*", 0);
+	const DWORD scanFlags = (Flags & GETDIRINFO_COPY_PREFLIGHT)
+			? FSCANTREE_ALLOW_UNORDERED | FSCANTREE_STOP_ON_ERROR : 0;
+	ScTree.SetFindPath(DirName, L"*", scanFlags);
 	ScannedINodes scanned_inodes;
 	const bool count_dir_size = !Opt.OnlyFilesSize;
 	const bool scan_symlinks = ScTree.IsSymlinksScanEnabled();
@@ -422,6 +424,12 @@ int DirInfo::FromFS(const wchar_t *DirName, DWORD Flags, FileFilter *Filter, Dir
 				}
 			}
 		}
+	}
+
+	if (const int error = ScTree.GetEnumerationError()) {
+		WINPORT(SetLastError)(error);
+		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::ReadFolderError, strFullDirName, Msg::Ok);
+		return 0;
 	}
 
 	if (xsc) {

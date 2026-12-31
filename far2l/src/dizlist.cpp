@@ -34,6 +34,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "headers.hpp"
 
 #include "dizlist.hpp"
+#include "InterThreadCall.hpp"
 #include "lang.hpp"
 #include "savescr.hpp"
 #include "TPreRedrawFunc.hpp"
@@ -46,24 +47,20 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "filestr.hpp"
 #include "codepage.hpp"
 #include "cache.hpp"
+#include "CopyDestination.hpp"
+#include <mutex>
 
-static int _cdecl SortDizIndex(const void *el1, const void *el2, void *context);
-static int _cdecl SortDizSearch(const void *key, const void *elem);
-struct DizSearchKey
+bool DizList::NameLess::operator()(std::wstring_view a, std::wstring_view b) const
 {
-	const wchar_t *Str;
-	const int Len;
-	const DizRecord *Data;
-};
+	const int cmp = StrCmpNI(a.data(), b.data(), std::min(a.size(), b.size()));
+	return cmp ? cmp < 0 : a.size() < b.size();
+}
 
 DizList::DizList()
 	:
 	DizData(nullptr),
 	DizCount(0),
-	IndexData(nullptr),
-	IndexCount(0),
 	Modified(false),
-	NeedRebuild(true),
 	OrigCodePage(CP_AUTODETECT),
 	AnsiBuf(nullptr)
 {}
@@ -77,6 +74,12 @@ DizList::~DizList()
 
 void DizList::Reset()
 {
+	FailedWrite.clear();
+	FailedChanges = 0;
+	PartialWrite = false;
+	RewriteVisible = false;
+	Changes.clear();
+	Index.clear();
 	if (DizData) {
 		for (int I = 0; I < DizCount; I++)
 			free(DizData[I].DizText);
@@ -87,12 +90,7 @@ void DizList::Reset()
 	DizData = nullptr;
 	DizCount = 0;
 
-	free(IndexData);
-
-	IndexData = nullptr;
-	IndexCount = 0;
 	Modified = false;
-	NeedRebuild = true;
 	OrigCodePage = CP_AUTODETECT;
 }
 
@@ -101,7 +99,42 @@ void DizList::PR_ReadingMsg()
 	Message(0, 0, L"", Msg::ReadingDiz);
 }
 
-void DizList::Read(const wchar_t *Path, const wchar_t *DizName, bool silent)
+// Other panels and background jobs may hold independent lists for this file.
+// Track damaged versions by inode so aliases cannot bypass the repair guard.
+static std::mutex DizFailureMutex;
+static std::map<std::pair<dev_t, ino_t>, struct stat> DizFailures;
+
+static void DizRecordFailure(const struct stat &version)
+{
+	std::lock_guard<std::mutex> lock(DizFailureMutex);
+	DizFailures[{version.st_dev, version.st_ino}] = version;
+}
+
+static void DizFinishRepair(const struct stat &version)
+{
+	std::lock_guard<std::mutex> lock(DizFailureMutex);
+	auto it = DizFailures.find({version.st_dev, version.st_ino});
+	if (it != DizFailures.end() && SameCopyVersion(it->second, version))
+		DizFailures.erase(it);
+}
+
+static bool DizCanRead(int fd)
+{
+	std::lock_guard<std::mutex> lock(DizFailureMutex);
+	if (DizFailures.empty()) return true;
+	struct stat current{};
+	if (fstat(fd, &current)) return false;
+	auto it = DizFailures.find({current.st_dev, current.st_ino});
+	if (it == DizFailures.end()) return true;
+	if (it->second.st_size >= 0 && !SameCopyVersion(current, it->second)) {
+		DizFailures.erase(it);
+		return true;
+	}
+	errno = ESTALE;
+	return false;
+}
+
+bool DizList::Read(const wchar_t *Path, const wchar_t *DizName, bool silent)
 {
 	Reset();
 	std::unique_ptr<TPreRedrawFuncGuard> preRedrawFuncGuard;
@@ -128,10 +161,14 @@ void DizList::Read(const wchar_t *Path, const wchar_t *DizName, bool silent)
 		}
 
 		File DizFile;
-        FAR_FIND_DATA_EX FindData;
-        if (apiGetFindDataEx(strDizFileName, FindData, FIND_FILE_FLAG_CASE_INSENSITIVE) &&
-            DizFile.Open(FindData.strFileName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING)) {
-            strDizFileName=FindData.strFileName;
+		FAR_FIND_DATA_EX FindData;
+		if (apiGetFindDataEx(strDizFileName, FindData, FIND_FILE_FLAG_CASE_INSENSITIVE)) {
+			// FindFile reports the matched basename, including its on-disk case.
+			strDizFileName.Truncate(PointToName(strDizFileName) - strDizFileName.CPtr());
+			strDizFileName += PointToName(FindData.strFileName);
+			if (!DizFile.Open(strDizFileName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING))
+				return false;
+			if (!DizCanRead(DizFile.Descriptor())) return false;
 			GetFileString GetStr(DizFile);
 			wchar_t *DizText;
 			int DizLength;
@@ -139,7 +176,9 @@ void DizList::Read(const wchar_t *Path, const wchar_t *DizName, bool silent)
 			UINT CodePage = CP_AUTODETECT;
 			bool bSigFound = false;
 
-			if (!GetFileFormat(DizFile, CodePage, &bSigFound, false) || !bSigFound)
+			if (!ReadFileSignature(DizFile, CodePage, bSigFound))
+				return false;
+			if (!bSigFound)
 				CodePage = Opt.Diz.AnsiByDefault ? CP_ACP : CP_OEMCP;
 
 			while (GetStr.GetString(&DizText, CodePage, DizLength) > 0) {
@@ -153,22 +192,32 @@ void DizList::Read(const wchar_t *Path, const wchar_t *DizName, bool silent)
 
 				RemoveTrailingSpaces(DizText);
 
-				if (*DizText)
-					AddRecord(DizText);
+				if (*DizText && !AddRecord(DizText)) return false;
 			}
 
+			if (GetStr.HasReadError() || (silent && !GetStr.IsConversionValid()))
+				return false;
+			if (silent) {
+				INT64 offset = 0;
+				UINT64 size = 0;
+				if (!DizFile.GetPointer(offset) || !DizFile.GetSize(size) || offset < 0
+						|| static_cast<UINT64>(offset) != size || size != FindData.nFileSize)
+					return false;
+			}
 			OrigCodePage = CodePage;
 			Modified = false;
-			DizFile.Close();
-			return;
+			return DizFile.Close();
 		}
 
+		if (errno != ENOENT && errno != ERROR_NO_MORE_FILES)
+			return false;
 		if (DizName)
 			break;
 	}
 
 	Modified = false;
 	strDizFileName.Clear();
+	return true;
 }
 
 bool DizList::AddRecord(const wchar_t *DizText)
@@ -207,8 +256,10 @@ bool DizList::AddRecord(const wchar_t *DizText)
 		}
 	}
 
-	DizData[DizCount].Deleted = false;
-	NeedRebuild = true;
+	auto &record = DizData[DizCount];
+	record.Deleted = false;
+	if (record.NameLength)
+		Index.emplace(std::wstring_view(record.DizText + record.NameStart, record.NameLength), DizCount);
 	Modified = true;
 	DizCount++;
 	return true;
@@ -285,107 +336,25 @@ int DizList::GetDizPos(const wchar_t *Name, int *TextPos)
 	if (!DizData || !*Name)
 		return -1;
 
-	if (NeedRebuild)
-		BuildIndex();
-
-	DizSearchKey Key = {Name, StrLength(Name), DizData};
-	int *DestIndex = (int *)bsearch(&Key, IndexData, IndexCount, sizeof(*IndexData), SortDizSearch);
-
-	if (DestIndex) {
-		if (TextPos) {
-			*TextPos = DizData[*DestIndex].NameStart + DizData[*DestIndex].NameLength;
-
-			if (DizData[*DestIndex].NameStart && DizData[*DestIndex].DizText[*TextPos] == L'\"')
-				(*TextPos)++;
-		}
-
-		return *DestIndex;
+	auto it = Index.find(Name);
+	if (it == Index.end() && !wcschr(Name, L'.'))
+		it = Index.find(std::wstring(Name) + L'.');
+	if (it == Index.end()) return -1;
+	const auto &record = DizData[it->second];
+	if (TextPos) {
+		*TextPos = record.NameStart + record.NameLength;
+		if (record.NameStart && record.DizText[*TextPos] == L'"') ++*TextPos;
 	}
-
-	return -1;
+	return it->second;
 }
 
-void DizList::BuildIndex()
+int DizList::RecordEnd(int pos) const
 {
-	if (!IndexData || IndexCount != DizCount) {
-		if (IndexData)
-			free(IndexData);
-
-		if (!(IndexData = (int *)malloc(DizCount * sizeof(int)))) {
-			Reset();
-			return;
-		}
-
-		IndexCount = DizCount;
+	while (++pos < DizCount) {
+		const auto *text = DizData[pos].DizText;
+		if (*text && !IsSpace(*text)) break;
 	}
-
-	for (int I = 0; I < IndexCount; I++)
-		IndexData[I] = I;
-
-	far_qsortex((void *)IndexData, IndexCount, sizeof(*IndexData), SortDizIndex, DizData);
-	NeedRebuild = false;
-}
-
-int _cdecl SortDizIndex(const void *el1, const void *el2, void *context)
-{
-	const DizRecord *Data = static_cast<const DizRecord *>(context);
-	const DizRecord &Record1 = Data[*static_cast<const int *>(el1)];
-	const DizRecord &Record2 = Data[*static_cast<const int *>(el2)];
-	const wchar_t *Diz1 = Record1.DizText + Record1.NameStart;
-	const wchar_t *Diz2 = Record2.DizText + Record2.NameStart;
-	int Len1 = Record1.NameLength;
-	int Len2 = Record2.NameLength;
-	int CmpCode = StrCmpNI(Diz1, Diz2, Min(Len1, Len2));
-
-	if (!CmpCode) {
-		if (Len1 > Len2)
-			return 1;
-
-		if (Len1 < Len2)
-			return -1;
-
-		// for equal names, deleted is bigger
-		bool Del1 = Record1.Deleted;
-		bool Del2 = Record2.Deleted;
-
-		if (Del1 && !Del2)
-			return 1;
-
-		if (Del2 && !Del1)
-			return -1;
-	}
-
-	return CmpCode;
-}
-
-int _cdecl SortDizSearch(const void *key, const void *elem)
-{
-	const DizSearchKey &Key = *static_cast<const DizSearchKey *>(key);
-	const DizRecord &Record = Key.Data[*static_cast<const int *>(elem)];
-	const wchar_t *SearchName = Key.Str;
-	const wchar_t *DizName = Record.DizText + Record.NameStart;
-	int DizNameLength = Record.NameLength;
-	int NameLength = Key.Len;
-	int CmpCode = StrCmpNI(SearchName, DizName, Min(DizNameLength, NameLength));
-
-	if (!CmpCode) {
-		if (NameLength > DizNameLength)
-			return 1;
-
-		if (NameLength + 1 < DizNameLength)
-			return -1;
-
-		// filename == filename.
-		if (NameLength + 1 == DizNameLength
-				&& !(DizName[NameLength] == L'.' && wcschr(DizName, L'.') == &DizName[NameLength]))
-			return -1;
-
-		// for equal names, deleted is bigger so deleted items are never matched
-		if (Record.Deleted)
-			return -1;
-	}
-
-	return CmpCode;
+	return pos;
 }
 
 bool DizList::DeleteDiz(const wchar_t *Name)
@@ -395,22 +364,215 @@ bool DizList::DeleteDiz(const wchar_t *Name)
 	if (DizPos == -1)
 		return false;
 
-	DizData[DizPos++].Deleted = true;
-
-	while (DizPos < DizCount) {
-		if (*DizData[DizPos].DizText && !IsSpace(DizData[DizPos].DizText[0]))
-			break;
-
-		DizData[DizPos].Deleted = true;
-		DizPos++;
-	}
+	const auto &record = DizData[DizPos];
+	// GetDizPosEx may have matched a different spelling via the original code page.
+	const std::wstring_view key(record.DizText + record.NameStart, record.NameLength);
+	auto range = Index.equal_range(key);
+	if (range.first == range.second) return false;
+	auto next = range.first;
+	++next;
+	Changes.push_back({std::wstring(key), -1, DizPos, next == range.second ? -1 : next->second,
+			Index.count(key)});
+	Index.erase(range.first);
+	const int end = RecordEnd(DizPos);
+	while (DizPos < end) DizData[DizPos++].Deleted = true;
 
 	Modified = true;
-	NeedRebuild = true;
 	return true;
 }
 
-bool DizList::Flush(const wchar_t *Path, const wchar_t *DizName)
+bool DizList::RenameSaved(const wchar_t *Name, const DizList &committed)
+{
+	// The destination merge already removed this key. Retire only its
+	// pending edits, without issuing another deletion against a duplicate.
+	if (PartialWrite) return false;
+	// A pending deletion has already removed its row from the lookup index.
+	const int pos = GetDizPosEx(Name, nullptr);
+	std::wstring_view key(Name);
+	if (pos >= 0) {
+		const auto &row = DizData[pos];
+		key = std::wstring_view(row.DizText + row.NameStart, row.NameLength);
+	}
+	NameLess less;
+	// Follow replaced row numbers backwards. A lookup can change spelling
+	// (for example "new." to "new") without changing the edited record.
+	std::vector<bool> retired(Changes.size());
+	std::map<int, bool> ancestors;
+	if (pos >= 0) ancestors.emplace(pos, true);
+	for (size_t i = Changes.size(); i-- > 0;) {
+		const auto &change = Changes[i];
+		if (!ancestors.count(change.record) && (less(change.name, key) || less(key, change.name)))
+			continue;
+		retired[i] = true;
+		if (change.original >= 0) ancestors.emplace(change.original, true);
+	}
+	size_t kept = 0, applied = 0;
+	for (size_t i = 0; i < Changes.size(); ++i) {
+		if (retired[i]) continue;
+		if (i < FailedChanges) ++applied;
+		if (kept != i) Changes[kept] = std::move(Changes[i]);
+		++kept;
+	}
+	Changes.resize(kept);
+	FailedChanges = applied;
+	// Panel items may still borrow the original strings. Leave their storage
+	// intact and append refreshed rows without shifting unrelated edits.
+	const auto previous = Index.equal_range(key);
+	for (auto it = previous.first; it != previous.second; ++it) {
+		const int end = RecordEnd(it->second);
+		for (int i = it->second; i < end; ++i) DizData[i].Deleted = true;
+	}
+	Index.erase(previous.first, previous.second);
+	const auto saved = committed.Index.equal_range(key);
+	for (auto it = saved.first; it != saved.second; ++it) {
+		const int end = committed.RecordEnd(it->second);
+		for (int i = it->second; i < end; ++i)
+			if (!AddRecord(committed.DizData[i].DizText)) return false;
+	}
+	Modified = !Changes.empty();
+	return !Modified;
+}
+
+static bool DizWriteError(const wchar_t *path, const std::string &recovery = {})
+{
+	if (recovery.empty())
+		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotUpdateDiz, path, Msg::Ok);
+	else
+		Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotUpdateDiz, path,
+				StrMB2Wide(recovery).c_str(), Msg::Ok);
+	return false;
+}
+
+bool DizList::CanRepair() const
+{
+	struct stat current{};
+	if (sdc_stat(strDizFileName.GetMB().c_str(), &current)) return false;
+	return SameCopyVersion(current, PartialVersion);
+}
+
+bool DizList::SameRecord(int pos, const DizList &other, int otherPos) const
+{
+	// Match Read: trim each line and omit empty continuations. Keep leading
+	// whitespace and the retained strings themselves intact.
+	auto nextLine = [](const DizRecord *data, int &index, int end) {
+		while (index < end) {
+			const auto &row = data[index++];
+			std::wstring_view line(row.DizText, row.DizLength);
+			while (!line.empty() && (IsSpace(line.back()) || IsEol(line.back())))
+				line.remove_suffix(1);
+			if (!line.empty()) return line;
+		}
+		return std::wstring_view{};
+	};
+	const int end = RecordEnd(pos), otherEnd = other.RecordEnd(otherPos);
+	while (pos < end || otherPos < otherEnd) {
+		if (nextLine(DizData, pos, end) != nextLine(other.DizData, otherPos, otherEnd)) return false;
+	}
+	return true;
+}
+
+bool DizList::Flush(const wchar_t *Path, const wchar_t *DizName, bool keepMerged)
+{
+	if (!Modified) return true;
+	// Plugin exports write a complete description list to a new temporary file.
+	if (DizName || !Path || !*Path) return Write(Path, DizName);
+
+	// Serialize the read/merge/write transaction with panel edits and other jobs.
+	// No worker holds a filesystem lock while Far is displaying an error dialog.
+	return InterThreadCall<bool>([&]() {
+		// The background copy's sudo region belongs to the worker thread.
+		SudoClientRegion region;
+		DizList latest;
+		if (PartialWrite) {
+			// A partial overwrite may still parse as valid text. Rebuild from
+			// the complete merge, but do not overwrite a later external edit.
+			if (!CanRepair()) {
+				errno = ESTALE;
+				return DizWriteError(Path);
+			}
+			latest.strDizFileName = strDizFileName;
+			latest.PartialVersion = PartialVersion;
+			latest.OrigCodePage = OrigCodePage;
+			// Even a zero-record image needs to repair a partially written BOM.
+			latest.Modified = true;
+			for (const auto &line : FailedWrite)
+				if (!latest.AddRecord(line.c_str())) return DizWriteError(Path);
+		} else if (!latest.Read(Path, nullptr, true)) {
+			return DizWriteError(Path);
+		}
+		// Once a full rewrite reaches the named file, sync or close can still
+		// fail. Never replay that prefix: rereading normalizes trailing spaces
+		// and a repeated delete would remove the next duplicate.
+		const size_t first = FailedChanges;
+		if (first && latest.DizCount) latest.Modified = true;
+		// Replay edits in order. A surviving duplicate is not an update to a deleted record.
+		for (size_t index = first; index < Changes.size(); ++index) {
+			const auto &change = Changes[index];
+			// A second panel may already have removed the selected duplicate.
+			// Compare its text and continuation lines before replaying a deletion.
+			if (change.original >= 0) {
+				auto it = latest.Index.find(change.name);
+				if (it != latest.Index.end()) {
+					const auto count = latest.Index.count(change.name);
+					if (count == change.count && SameRecord(change.original, latest, it->second)) {
+						latest.DeleteDiz(change.name.c_str());
+					} else if (count + 1 != change.count || change.next < 0
+							|| !SameRecord(change.next, latest, it->second)) {
+						errno = ESTALE;
+						return DizWriteError(Path);
+					}
+				}
+			} else {
+				latest.DeleteDiz(change.name.c_str());
+			}
+			if (change.record < 0)
+				continue;
+			for (int i = change.record; i < DizCount; ++i) {
+				const auto *text = DizData[i].DizText;
+				if (i != change.record && *text && !IsSpace(*text))
+					break;
+				if (!latest.AddRecord(text)) return DizWriteError(Path);
+			}
+		}
+		if (PartialWrite && !CanRepair()) {
+			errno = ESTALE;
+			return DizWriteError(Path);
+		}
+		if (!latest.Write(Path, nullptr, PartialWrite)) {
+			if (latest.PartialWrite) {
+				PartialWrite = true;
+				PartialVersion = latest.PartialVersion;
+				strDizFileName = latest.strDizFileName;
+				OrigCodePage = latest.OrigCodePage;
+				FailedChanges = Changes.size();
+				FailedWrite.clear();
+				for (int i = 0; i < latest.DizCount; ++i)
+					if (!latest.DizData[i].Deleted) FailedWrite.emplace_back(latest.DizData[i].DizText);
+			} else if (latest.RewriteVisible) {
+				FailedChanges = Changes.size();
+			}
+			return false;
+		}
+		if (PartialWrite) DizFinishRepair(PartialVersion);
+		PartialWrite = false;
+		FailedWrite.clear();
+		FailedChanges = 0;
+		latest.GetDizName(strDizFileName);
+		// Only the copy operation's private destination list opts in. A panel
+		// must keep its borrowed strings alive until its next refresh.
+		if (keepMerged) {
+			std::swap(DizData, latest.DizData);
+			std::swap(DizCount, latest.DizCount);
+			Index.swap(latest.Index);
+			OrigCodePage = latest.OrigCodePage;
+		}
+		Modified = false;
+		Changes.clear();
+		return true;
+	});
+}
+
+bool DizList::Write(const wchar_t *Path, const wchar_t *DizName, bool repair)
 {
 	if (!Modified)
 		return true;
@@ -419,7 +581,7 @@ bool DizList::Flush(const wchar_t *Path, const wchar_t *DizName)
 		strDizFileName = DizName;
 	} else if (strDizFileName.IsEmpty()) {
 		if (!DizData || !Path)
-			return false;
+			return DizWriteError(Path ? Path : L"");
 
 		strDizFileName = Path;
 		AddEndSlash(strDizFileName);
@@ -429,33 +591,34 @@ bool DizList::Flush(const wchar_t *Path, const wchar_t *DizName)
 	}
 
 	DWORD FileAttr = apiGetFileAttributes(strDizFileName);
+	if (FileAttr == INVALID_FILE_ATTRIBUTES && errno != ENOENT)
+		return DizWriteError(strDizFileName);
 
 	if (FileAttr != INVALID_FILE_ATTRIBUTES) {
 		if (FileAttr & FILE_ATTRIBUTE_READONLY) {
 			if (Opt.Diz.ROUpdate) {
-				if (apiSetFileAttributes(strDizFileName, FileAttr)) {
+				// Do not change the approved inode's ctime before a repair.
+				if (repair || apiSetFileAttributes(strDizFileName, FileAttr)) {
 					FileAttr^= FILE_ATTRIBUTE_READONLY;
 				}
 			}
 		}
 
-		if (!(FileAttr & FILE_ATTRIBUTE_READONLY)) {
-			apiSetFileAttributes(strDizFileName, FILE_ATTRIBUTE_ARCHIVE);
-		} else {
+		if (FileAttr & FILE_ATTRIBUTE_READONLY) {
 			Message(MSG_WARNING, 1, Msg::Error, Msg::CannotUpdateDiz, Msg::CannotUpdateRODiz, Msg::Ok);
 			return false;
 		}
 	}
 
-	File DizFile;
-
+	SaveDestination destination;
 	bool AnyError = false;
 
 	bool EmptyDiz = true;
-	// Don't use CreationDisposition=CREATE_ALWAYS here - it's kills alternate streams
-	if (DizCount
-			&& DizFile.Open(strDizFileName, GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-					FileAttr == INVALID_FILE_ATTRIBUTES ? CREATE_NEW : TRUNCATE_EXISTING)) {
+	if (DizCount || repair) {
+		File DizFile;
+		if (!DizFile.AdoptLocalDescriptor(destination.Open(strDizFileName.GetMB(),
+				FileAttr == INVALID_FILE_ATTRIBUTES, repair ? &PartialVersion : nullptr)))
+			return DizWriteError(strDizFileName);
 		UINT CodePage = Opt.Diz.SaveInUTF ? CP_UTF8 : (Opt.Diz.AnsiByDefault ? CP_ACP : CP_OEMCP);
 
 		CachedWrite Cache(DizFile);
@@ -467,67 +630,64 @@ bool DizList::Flush(const wchar_t *Path, const wchar_t *DizName)
 			}
 		}
 
-		if (!AnyError) {
-			for (int I = 0; I < DizCount; I++) {
-				if (!DizData[I].Deleted) {
-					DWORD Size = (DizData[I].DizLength + 1) * (CodePage == CP_UTF8 ? 3 : 1);	// UTF-8, up to 3 bytes per char support
-					char *lpDizText = new (std::nothrow) char[Size];
-					if (lpDizText) {
-						int BytesCount = WINPORT(WideCharToMultiByte)(CodePage, 0, DizData[I].DizText,
-								DizData[I].DizLength + 1, lpDizText, Size, nullptr, nullptr);
-						if (BytesCount > 1) {
-							if (Cache.Write(lpDizText, BytesCount - 1)) {
-								EmptyDiz = false;
-							} else {
-								AnyError = true;
-								break;
-							}
-							if (!Cache.Write("\r\n", 2)) {
-								AnyError = true;
-								break;
-							}
-						}
-						delete[] lpDizText;
-					}
-				}
-			}
-		}
-
-		if (!AnyError) {
-			if (!Cache.Flush()) {
+		for (int I = 0; I < DizCount && !AnyError; I++) {
+			const auto &entry = DizData[I];
+			if (entry.Deleted) continue;
+			const auto size = WINPORT(WideCharToMultiByte)(CodePage, 0, entry.DizText,
+					entry.DizLength + 1, nullptr, 0, nullptr, nullptr);
+			std::unique_ptr<char[]> text(size > 0 ? new (std::nothrow) char[size] : nullptr);
+			if (!text || WINPORT(WideCharToMultiByte)(CodePage, 0, entry.DizText,
+					entry.DizLength + 1, text.get(), size, nullptr, nullptr) != size) {
 				AnyError = true;
+				break;
+			}
+			if (size > 1) {
+				AnyError = !Cache.Write(text.get(), size - 1) || !Cache.Write("\r\n", 2);
+				EmptyDiz = false;
 			}
 		}
 
-		DizFile.Close();
+		if (!AnyError && !Cache.Flush()) AnyError = true;
+		if (!DizFile.Close()) AnyError = true;
 	}
 
-	if (!EmptyDiz && !AnyError) {
+	if (AnyError || ((repair || !EmptyDiz || destination.InPlace()) && !destination.Publish())) {
+		PartialWrite = destination.Partial();
+		RewriteVisible = destination.RewriteVisible();
+		PartialVersion = destination.PartialVersion();
+		// Record this before displaying a dialog that can dispatch other jobs.
+		if (PartialWrite) DizRecordFailure(PartialVersion);
+		return DizWriteError(strDizFileName, destination.RecoveryPath());
+	}
+	if (!EmptyDiz) {
 		if (FileAttr == INVALID_FILE_ATTRIBUTES) {
 			FileAttr = FILE_ATTRIBUTE_ARCHIVE | (Opt.Diz.SetHidden ? FILE_ATTRIBUTE_HIDDEN : 0);
 		}
 		apiSetFileAttributes(strDizFileName, FileAttr);
-	} else {
-		apiDeleteFile(strDizFileName);
-		if (AnyError) {
-			Message(MSG_WARNING | MSG_ERRORTYPE, 1, Msg::Error, Msg::CannotUpdateDiz, Msg::Ok);
-			return false;
-		}
+	} else if (!repair && !destination.InPlace() && FileAttr != INVALID_FILE_ATTRIBUTES
+			&& !apiDeleteFile(strDizFileName)) {
+		return DizWriteError(strDizFileName);
 	}
 
 	Modified = false;
+	Changes.clear();
 	return true;
 }
 
 bool DizList::AddDizText(const wchar_t *Name, const wchar_t *DizText)
 {
-	DeleteDiz(Name);
+	const bool replaced = DeleteDiz(Name);
 	FARString strQuotedName = Name;
 	QuoteSpaceOnly(strQuotedName);
 	FormatString FString;
 	FString << fmt::LeftAlign() << fmt::Expand(Opt.Diz.StartPos > 1 ? Opt.Diz.StartPos - 2 : 0)
 			<< strQuotedName << L" " << DizText;
-	return AddRecord(FString);
+	if (!AddRecord(FString)) return false;
+	if (replaced)
+		Changes.back().record = DizCount - 1;
+	else
+		Changes.push_back({Name, DizCount - 1});
+	return true;
 }
 
 bool DizList::CopyDiz(const wchar_t *Name, const wchar_t *DestName, DizList *DestDiz)
@@ -541,13 +701,13 @@ bool DizList::CopyDiz(const wchar_t *Name, const wchar_t *DestName, DizList *Des
 	while (IsSpace(DizData[DizPos].DizText[TextPos]))
 		TextPos++;
 
-	DestDiz->AddDizText(DestName, &DizData[DizPos].DizText[TextPos]);
+	if (!DestDiz->AddDizText(DestName, &DizData[DizPos].DizText[TextPos])) return false;
 
 	while (++DizPos < DizCount) {
 		if (*DizData[DizPos].DizText && !IsSpace(DizData[DizPos].DizText[0]))
 			break;
 
-		DestDiz->AddRecord(DizData[DizPos].DizText);
+		if (!DestDiz->AddRecord(DizData[DizPos].DizText)) return false;
 	}
 
 	return true;

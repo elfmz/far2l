@@ -20,6 +20,7 @@
 #include "file.h"
 #include <ScopeHelpers.h>
 #include <FileVersion.h>
+#include <functional>
 #include <algorithm>
 #include <cstring>
 #include <fcntl.h>
@@ -32,10 +33,68 @@
 
 namespace {
 
+// flock coordinates cooperating writers. Also pin the last version recorded
+// after our own write and compare the bytes about to be replaced. A writer
+// ignoring the lock can still race the final check and pwrite on POSIX.
+struct WriteGuard
+{
+	struct stat version;
+	int prior;
+	vector<BYTE>& actual;
+	vector<BYTE>& expected;
+
+	bool check(int fd) const
+	{
+		struct stat current{};
+		if (fstat(fd, &current)) return false;
+		if (current.st_nlink == 1 && SameFileVersion(version, current)) return true;
+		errno = ESTALE;
+		return false;
+	}
+
+	bool matches(int fd, off_t pos, size_t count) const
+	{
+		const ssize_t n = std::min<off_t>(count, version.st_size - pos);
+		if (n > 0) {
+			if (pread(fd, actual.data(), n, pos) != n || pread(prior, expected.data(), n, pos) != n
+					|| std::memcmp(actual.data(), expected.data(), n)) {
+				errno = ESTALE;
+				return false;
+			}
+		}
+		return check(fd);
+	}
+
+	bool record(int fd, off_t size)
+	{
+		struct stat current{};
+		if (fstat(fd, &current)) return false;
+		if (current.st_size != size || current.st_nlink != 1 || current.st_mode != version.st_mode
+				|| current.st_uid != version.st_uid || current.st_gid != version.st_gid) {
+			errno = ESTALE;
+			return false;
+		}
+		version = current;
+		return true;
+	}
+
+	bool resize(int fd, off_t size)
+	{
+		// A shrinking truncate also discards data. Compare the whole tail.
+		for (off_t pos = size; pos < version.st_size;) {
+			const auto n = std::min<off_t>(version.st_size - pos, actual.size());
+			if (!matches(fd, pos, n)) return false;
+			pos += n;
+		}
+		if (!check(fd)) return false;
+		return version.st_size == size || (!ftruncate(fd, size) && record(fd, size));
+	}
+};
+
 // Only Hexitor opts in to overwriting an existing inode. A staged replacement
 // cannot retain a foreign owner without chown permission.
 bool copy_bytes(int input, int output, off_t size, vector<BYTE>& buffer, off_t& written,
-		const std::function<bool()>& proceed = {})
+		const std::function<bool()>& proceed = {}, WriteGuard* guard = nullptr)
 {
 	while (written < size) {
 		if (proceed && !proceed()) return false;
@@ -47,6 +106,7 @@ bool copy_bytes(int input, int output, off_t size, vector<BYTE>& buffer, off_t& 
 			return false;
 		}
 		for (ssize_t pos = 0; pos < n;) {
+			if (guard && !guard->matches(output, written, n - pos)) return false;
 			const ssize_t done = pwrite(output, buffer.data() + pos, n - pos, written);
 			if (done < 0 && errno == EINTR) continue;
 			if (done <= 0) {
@@ -55,6 +115,7 @@ bool copy_bytes(int input, int output, off_t size, vector<BYTE>& buffer, off_t& 
 			}
 			pos += done;
 			written += done;
+			if (guard && !guard->record(output, std::max(guard->version.st_size, written))) return false;
 		}
 	}
 	return true;
@@ -226,9 +287,17 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 	if (approved.exists && source.st_dev == target.st_dev && source.st_ino == target.st_ino)
 		return ERROR_INVALID_PARAMETER;
 
-	StagedFile stage(destination, confirmation ? *confirmation : approved, {}, io);
+	const auto& decision = confirmation ? *confirmation : approved;
+	StagedFile local(destination, decision, {}, io);
+	std::unique_ptr<StagedFile> temporary;
+	if (!local && decision.exists && (errno == EACCES || errno == EPERM || errno == EROFS)) {
+		const auto parent = InMyTemp();
+		if (parent.empty()) return EACCES;
+		temporary = std::make_unique<StagedFile>(destination, decision, parent, io);
+	}
+	StagedFile& stage = temporary ? *temporary : local;
 	if (!stage) return errno;
-	FDScope out(sdc_open(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644u));
+	FDScope out(sdc_open(stage.Path().c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, temporary ? 0600u : 0644u));
 	if (!out.Valid()) return errno;
 
 	// Same-size rewrites can share a timestamp. Replay the edits on a fresh
@@ -346,28 +415,32 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		FDScope writer(fcntl(fd, F_DUPFD_CLOEXEC, 0));
 		if (!writer.Valid()) return false;
 		off_t written = 0;
+		vector<BYTE> existing(block_size);
+		WriteGuard guard{target, backup, existing, staged_bytes};
 		auto check_write = [&]() {
 			// A cancellation prompt can yield to another writer.
-			struct stat last = target;
-			if (written && fstat(fd, &last)) return false;
-			return proceed() && approved_files(last);
+			return proceed() && approved_files(guard.version);
 		};
-		const bool truncated = copy_bytes(staged, writer, completed.st_size, buffer, written, check_write)
-				&& !ftruncate(writer, completed.st_size);
+		const bool truncated = copy_bytes(staged, writer, completed.st_size, buffer, written, check_write, &guard)
+				&& guard.resize(writer, completed.st_size);
 		int error = truncated && !fsync(writer) ? 0 : errno;
 		if (::close(writer.Detach()) && !error) error = errno;
 		struct stat named{}, final{};
-		if (!error && (fstat(fd, &final) || sdc_stat(requested_path.c_str(), &named)
+		if (!error && (!guard.check(fd) || fstat(fd, &final) || sdc_stat(requested_path.c_str(), &named)
 				|| !SameFileVersion(final, named) || final.st_nlink != 1
 				|| final.st_size != completed.st_size
 				|| !matches_write(fd, staged, backup, written, written, buffer, staged_bytes))) error = ESTALE;
 		if (error) {
 			off_t restored = 0;
 			const off_t length = truncated ? written : std::max(written, target.st_size);
+			// Never rewrite an untouched tail on a cancelled or short save.
+			const off_t restore_size = truncated ? target.st_size : std::min(written, target.st_size);
+			guard.prior = staged;
 			if ((written || truncated)
-					&& (!matches_write(fd, staged, backup, written, length, buffer, staged_bytes)
-						|| !copy_bytes(backup, fd, target.st_size, buffer, restored)
-						|| ftruncate(fd, target.st_size) || fsync(fd))) {
+					&& (!guard.check(fd) || !matches_write(fd, staged, backup, written, length, buffer, staged_bytes)
+						|| !copy_bytes(backup, fd, restore_size, buffer, restored, {}, &guard)
+						|| !guard.resize(fd, target.st_size) || fsync(fd) || !guard.check(fd)
+						|| !matches_write(fd, staged, backup, 0, target.st_size, buffer, staged_bytes))) {
 				cleanup.keep = true;
 				fprintf(stderr, "Hexitor: original retained in %s/previous\n",
 						stage.Path().substr(0, stage.Path().rfind('/')).c_str());
@@ -379,7 +452,9 @@ DWORD file::save_as(const wchar_t* file_name, const map<UINT64, BYTE>& upd_data,
 		replacement._rw_mode = true;
 		return true;
 	};
-	if (!stage.Publish(false, save_shared)) return errno;
+	if (temporary) {
+		if (!save_shared(stage.DirectoryFD())) return errno;
+	} else if (!stage.Publish(false, save_shared)) return errno;
 	if (stage.PublishedByCopy()) {
 		// Exclusive-copy fallback created a different inode.
 		replacement.close();

@@ -64,6 +64,7 @@ public:
 
 	explicit operator bool() const { return !_path.empty(); }
 	const std::string &Path() const { return _path; }
+	int DirectoryFD() const { return _stage_fd; } // Borrowed until destruction.
 	bool PublishedByCopy() const { return _copied; }
 	// A caller that can safely update the approved inode may handle a denied
 	// ownership change. The callback borrows the private staging directory fd.

@@ -101,7 +101,7 @@ static int deny_owner(const char*, uid_t, gid_t)
 	return -1;
 }
 
-enum class SharedAction { CancelPartial, ReplaceBeforeWrite, EditPartial, LimitWrite };
+enum class SharedAction { CancelPartial, ReplaceBeforeWrite, EditPartial, LimitWrite, EditTail };
 static DWORD CALLBACK shared_progress(LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER,
 		DWORD, DWORD, HANDLE, HANDLE, LPVOID context)
 {
@@ -112,6 +112,14 @@ static DWORD CALLBACK shared_progress(LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGE
 		require(!getrlimit(RLIMIT_FSIZE, &limit), "read shared write limit");
 		limit.rlim_cur = 70000;
 		require(!setrlimit(RLIMIT_FSIZE, &limit), "set shared write limit");
+	} else if (action == SharedAction::EditTail) {
+		std::fstream concurrent("target", std::ios::in | std::ios::out | std::ios::binary);
+		if (concurrent.get() == 'a') {
+			concurrent.seekp(70000);
+			concurrent.put('Z');
+			concurrent.close();
+			require(concurrent.good(), "write concurrent tail");
+		}
 	} else if (action == SharedAction::ReplaceBeforeWrite) {
 		fs::rename("target", "confirmed-target");
 		put("target", "other writer");
@@ -175,6 +183,23 @@ static void check_shared()
 			put("target", "previous");
 		}
 	}
+	// A writer ignoring the advisory lock changes the next block between writes.
+	const std::string old(source.size(), 'b');
+	put("target", old);
+	denied_changes = 0;
+	require(file::file_exist(L"target", approval), "approve long target");
+	approval.snapshot.st_uid = before.st_uid ? 0 : 1;
+	SharedAction edit = SharedAction::EditTail;
+	require(f.save_as(L"target", {}, shared_progress, &edit, &approval, &io) == ESTALE,
+			"accepted changed tail");
+	require(contents("target").at(70000) == 'Z', "overwrote concurrent tail");
+	fs::path recovery;
+	for (const auto& entry : fs::directory_iterator("."))
+		if (entry.is_directory()) recovery = entry.path() / "previous";
+	require(!recovery.empty() && contents(recovery.c_str()) == old, "did not retain pre-save image");
+	fs::remove(recovery);
+	fs::remove(recovery.parent_path());
+	put("target", "previous");
 	denied_changes = 0;
 	fs::create_hard_link("target", "other-name");
 	require(file::file_exist(L"target", approval), "approve hard link");
@@ -199,6 +224,27 @@ static void check_shared()
 	for (const auto& entry : fs::directory_iterator("."))
 		require(!entry.is_directory(), "shared staging directory leaked");
 	fs::current_path("..");
+}
+
+static void check_locked_directory()
+{
+	if (!geteuid()) return;
+	fs::create_directory("locked");
+	put("locked/shared", "old longer content");
+	put("input", "short");
+	struct stat before{}, after{};
+	require(!stat("locked/shared", &before), "stat restricted destination");
+	file f;
+	require(!f.open(L"input"), "open restricted save source");
+	ApprovedDestination approval;
+	require(file::file_exist(L"locked/shared", approval), "approve restricted destination");
+	require(!chmod("locked", 0555), "protect destination directory");
+	StageIO io; // Do not request elevation.
+	const auto result = f.save_as(L"locked/shared", {{0, 'S'}}, nullptr, nullptr, &approval, &io);
+	require(!chmod("locked", 0755), "restore directory permissions");
+	require(result == ERROR_SUCCESS && contents("locked/shared") == "Short", "restricted save failed");
+	require(!stat("locked/shared", &after) && before.st_ino == after.st_ino && f.size() == 5,
+			"replaced restricted destination");
 }
 
 static void check_destination()
@@ -297,6 +343,7 @@ static void check_destination()
 	require(!empty.open(L"empty") && !empty.save_as(L"new", {}, nullptr, nullptr)
 			&& contents("new").empty(), "save empty file");
 	check_shared();
+	check_locked_directory();
 }
 
 int main(int argc, char** argv)

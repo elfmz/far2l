@@ -29,6 +29,8 @@
 #include <LocalSocket.h>
 #include <utimens_compat.h>
 #include "sudo_private.h"
+#include <StagedFile.h>
+#include <ScopeHelpers.h>
 
 namespace Sudo
 {
@@ -519,6 +521,21 @@ namespace Sudo
 			case SUDO_CMD_FCHMOD:
 				OnSudoDispatch_FChMod(bt);
 				break;
+
+			case SUDO_CMD_COPY_ACCESS_ACL: {
+				FDScope source(bt.RecvFD());
+				FDScope destination(bt.RecvFD());
+				struct stat from{}, to{};
+				const int flags = fcntl(destination, F_GETFL);
+				if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY
+						|| fstat(source, &from) != 0 || !S_ISREG(from.st_mode)
+						|| fstat(destination, &to) != 0 || !S_ISREG(to.st_mode)) {
+					bt.SendInt(EINVAL);
+				} else {
+					bt.SendInt(CopyAccessACL(source, destination) == 0 ? 0 : (errno ? errno : EIO));
+				}
+				break;
+			}
 
 			case SUDO_CMD_MKFIFO:
 				OnSudoDispatch_MkFifo(bt);

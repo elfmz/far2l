@@ -7,7 +7,10 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #ifdef __APPLE__
+#include <memory>
 #include <sys/acl.h>
+#include <type_traits>
+#include <vector>
 #endif
 #include <unistd.h>
 #include "file.h"
@@ -279,6 +282,18 @@ static void check_locked_directory()
 }
 
 #ifdef __APPLE__
+static std::vector<unsigned char> read_acl(int fd)
+{
+	std::unique_ptr<std::remove_pointer_t<acl_t>, decltype(&acl_free)> acl(acl_get_fd(fd), acl_free);
+	require(acl != nullptr, "read ACL");
+	const ssize_t size = acl_size(acl.get());
+	require(size > 0, "get ACL size");
+	// The external representation includes entry order, identities, flags and permissions.
+	std::vector<unsigned char> data(size);
+	require(acl_copy_ext(data.data(), acl.get(), size) == size, "serialize ACL");
+	return data;
+}
+
 static void check_access_acl()
 {
 	put("restricted", "old");
@@ -289,6 +304,7 @@ static void check_access_acl()
 	const int source = open("restricted", O_RDONLY);
 	const int target = open("staged", O_RDWR);
 	require(source >= 0 && target >= 0, "open ACL fixtures");
+	const auto expected = read_acl(source);
 
 	// A refused ACL write must reach the sudo client, even though the file is open.
 	require(!fchflags(target, UF_IMMUTABLE), "protect staged file");
@@ -297,9 +313,7 @@ static void check_access_acl()
 	require(!fchflags(target, 0), "unprotect staged file");
 	require(result == -1 && (error == EPERM || error == EACCES), "ignored denied ACL write");
 	require(!CopyAccessACL(source, target), "copy ACL");
-	acl = acl_get_fd(target);
-	require(acl != nullptr, "lost ACL");
-	acl_free(acl);
+	require(read_acl(target) == expected, "copied ACL differs from source");
 	close(target);
 	close(source);
 }

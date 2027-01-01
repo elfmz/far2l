@@ -1,6 +1,6 @@
 module far2l-smoke
 
-go 1.18
+go 1.25.0
 
 require (
 	github.com/ActiveState/termtest v0.7.2
@@ -20,5 +20,5 @@ require (
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
 	github.com/kr/pty v1.1.8 // indirect
 	golang.org/x/sys v0.0.0-20220722155257-8c9f86f7a55f // indirect
-	golang.org/x/text v0.3.8 // indirect
+	golang.org/x/text v0.39.0 // indirect
 )

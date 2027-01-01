@@ -5,6 +5,7 @@ Only significant user-side changes are listed here
 or via `git log --no-merges --pretty=format:"%as: %B"`).
 
 ## Master (current development)
+* _New:_ TTY on macOS: `--macos-fkeys` option makes **F1**-**F12** work as standard function keys while far2l is focused
 * _New:_ Parallel background copy and move
 * Themes: added "Catpuccin Mocha"
 * Fix slow bracketed paste of large text

@@ -19,6 +19,7 @@
 #include "TTYBackend.h"
 #include "TTYRevive.h"
 #include "TTYFar2lClipboardBackend.h"
+#include "TTYMacFKeys.h"
 #include "FarTTY.h"
 #include "../FSClipboardBackend.h"
 #include "../NotifySh.h"
@@ -410,6 +411,7 @@ void TTYBackend::WriterThread()
 	bool gone_background = false;
 	try {
 		_focused = (_tty_caps.kind != TTYCaps::FAR2L); // this trick allows notification to work in best effort under old far2l that didnt support focus change notifications
+		MacFKeysScope mac_fkeys; // must precede tty_out that enables focus change reports
 		TTYOutput tty_out(_stdout, _tty_caps, _restrict);
 		DispatchPalette(tty_out);
 //		DispatchTermResized(tty_out);
@@ -1177,6 +1179,7 @@ void TTYBackend::OnFocusChange(bool focused)
 {
 	fprintf(stderr, "OnFocusChange: %u\n", (unsigned)!!focused);
 	_focused = focused;
+	MacFKeysFocus(focused);
 	INPUT_RECORD ir = {};
 	ir.EventType = FOCUS_EVENT;
 	ir.Event.FocusEvent.bSetFocus = focused ? TRUE : FALSE;

@@ -43,6 +43,7 @@ src/Backend/TTY/TTYOutput.cpp
 src/Backend/TTY/TTYFar2lClipboardBackend.cpp
 src/Backend/TTY/OSC52ClipboardBackend.cpp
 src/Backend/TTY/TTYCaps.cpp
+src/Backend/TTY/TTYMacFKeys.cpp
 src/Backend/TTY/TTYXGlue.cpp
 src/Backend/TTY/TTYPrinterSupport.cpp
 )
@@ -64,6 +65,10 @@ target_include_directories(WinPort PRIVATE src)
 target_include_directories(WinPort PRIVATE src/Backend)
 
 target_link_libraries(WinPort wineguts utils)
+
+if(APPLE)
+    target_link_libraries(WinPort "-framework CoreFoundation" "-framework IOKit")
+endif()
 
 find_package(Threads REQUIRED)
 if(THREADS_HAVE_PTHREAD_ARG)

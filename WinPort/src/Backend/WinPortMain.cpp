@@ -21,6 +21,7 @@
 #include <TestPath.h>
 
 #include "TTY/TTYCaps.h"
+#include "TTY/TTYMacFKeys.h"
 #include "TTY/TTYRevive.h"
 
 #include <os_call.hpp>
@@ -228,6 +229,9 @@ extern "C" void WinPortHelp()
 			"\t--notty - don't fallback to TTY backend if GUI backend failed\n"
 			"\t--nodetect or --nodetect=[x|xi][f][w][a][k][e] - don't detect if TTY backend supports X11/Xi input and clipboard interaction extensions and/or disable detect f=FAR2l terminal extensions, w=win32, a=apple iTerm2, k=kovidgoyal's kitty input modes, e=emodjie VS16 suffix\n"
 			"\t--norgb - don't use true (24-bit) colors\n"
+#ifdef __APPLE__
+			"\t--macos-fkeys - make F1-F12 work as standard function keys while far2l is focused (only for TTY backend)\n"
+#endif
 			"\t--mortal - terminate instead of going to background on getting SIGHUP (default if in Linux TTY)\n"
 			"\t--immortal - go to background instead of terminating on getting SIGHUP (default if not in Linux TTY)\n"
 			"\t--x11 - force GUI backend to run on X11/Xwayland (force make GDK_BACKEND=x11)\n"
@@ -284,6 +288,9 @@ struct ArgOptions
 
 		} else if (strcmp(a, "--norgb") == 0) {
 			restrict.rgb = true;
+
+		} else if (strcmp(a, "--macos-fkeys") == 0) {
+			MacFKeysEnable();
 
 		} else if (strcmp(a, "--nodetect") == 0) {
 			restrict.xi = true;

@@ -5,16 +5,20 @@
 
 #ifdef __APPLE__
 void MacFKeysEnable();
-void MacFKeysActivate(bool active);
+void MacFKeysAttach(bool attached);
+void MacFKeysFocus(bool focused);
+void MacFKeysRestore(); // for use by shim process if far2l died without cleanup
 #else
 inline void MacFKeysEnable() {}
-inline void MacFKeysActivate(bool) {}
+inline void MacFKeysAttach(bool) {}
+inline void MacFKeysFocus(bool) {}
+inline void MacFKeysRestore() {}
 #endif
 
 struct MacFKeysScope
 {
-	MacFKeysScope() { MacFKeysActivate(true); }
-	~MacFKeysScope() { MacFKeysActivate(false); }
+	MacFKeysScope() { MacFKeysAttach(true); }
+	~MacFKeysScope() { MacFKeysAttach(false); }
 
 	MacFKeysScope(const MacFKeysScope &) = delete;
 	MacFKeysScope &operator=(const MacFKeysScope &) = delete;

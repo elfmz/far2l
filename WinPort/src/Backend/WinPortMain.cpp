@@ -585,7 +585,9 @@ extern "C" int WinPortMain(const char *full_exe_path, int argc, char **argv, int
 
 			strncpy(argv[0], "shim.far2l", strlen(argv[0]));
 			auto prev_sigwinch = signal(SIGWINCH, ShimSigWinch);
-			ReadAll(notify_pipe, (void *)&result, sizeof(result));
+			if (ReadAll(notify_pipe, (void *)&result, sizeof(result)) != sizeof(result)) {
+				MacFKeysRestore(); // far2l was killed or crashed
+			}
 			signal(SIGWINCH, prev_sigwinch);
 			g_sigwinch_pid = 0;
 			CheckedCloseFD(notify_pipe);
